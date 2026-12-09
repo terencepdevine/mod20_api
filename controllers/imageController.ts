@@ -9,26 +9,7 @@ const Image = require('../models/imageModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 const APIFeatures = require('../utils/apiFeatures');
-
-// Image resize configurations for different image types
-const IMAGE_RESIZE_CONFIG = {
-  background: {
-    width: 1160,
-    height: 320,
-    suffix: '-bg'
-  },
-  gallery: {
-    width: 1200,
-    height: 1200,
-    suffix: '-gallery'
-  },
-  // Add more configurations as needed
-  thumbnail: {
-    width: 300,
-    height: 300,
-    suffix: '-thumb'
-  }
-};
+import { IMAGE_MEDIA_DIR, IMAGE_RESIZE_CONFIG, removeImageFiles } from '../utils/mediaFiles';
 
 // Generic image resize function
 async function resizeImage(
@@ -84,7 +65,7 @@ const multerStorage = multer.diskStorage({
     file: Express.Multer.File,
     cb: (error: Error | null, destination: string) => void
   ) => {
-    const uploadPath = 'public/img/media';
+    const uploadPath = IMAGE_MEDIA_DIR;
     // Ensure directory exists
     if (!fs.existsSync(uploadPath)) {
       fs.mkdirSync(uploadPath, { recursive: true });
@@ -186,6 +167,13 @@ exports.uploadImage = catchAsync(
       console.log('Background version created:', backgroundResult.dimensions);
     } catch (error) {
       console.error('Error creating background version:', error);
+    }
+
+    try {
+      const thumbnailResult = await resizeImage(req.file.path, req.file.filename, 'thumbnail');
+      console.log('Thumbnail version created:', thumbnailResult.dimensions);
+    } catch (error) {
+      console.error('Error creating thumbnail version:', error);
     }
 
     // Create image record
@@ -307,7 +295,7 @@ exports.updateImage = catchAsync(
   }
 );
 
-// Delete image (removes both DB record and file)
+// Delete image (removes both DB record and all file versions)
 exports.deleteImage = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const image = await Image.findById(req.params.id);
@@ -316,11 +304,8 @@ exports.deleteImage = catchAsync(
       return next(new AppError('No image found with that ID', 404));
     }
 
-    // Remove file from filesystem
-    const filePath = path.join('public/img/media', image.filename);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
+    // Remove the original and all resized versions from the filesystem
+    await removeImageFiles(image.filename);
 
     // Remove from database
     await Image.findByIdAndDelete(req.params.id);

@@ -1,11 +1,9 @@
 const mongoose = require('mongoose');
-require('dotenv').config();
+const connectDB = require('./connectDB');
 
 async function fixRoleIndexes() {
   try {
-    // Connect to MongoDB
-    await mongoose.connect(process.env.DATABASE_URI);
-    console.log('Connected to MongoDB');
+    await connectDB();
 
     const db = mongoose.connection.db;
     const collection = db.collection('roles');

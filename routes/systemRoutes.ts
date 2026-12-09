@@ -1,0 +1,39 @@
+import express from 'express';
+
+const systemController = require('../controllers/systemController');
+const roleRouter = require('./roleRoutes');
+const raceRouter = require('./raceRoutes');
+const systemListRouter = require('./systemListRoutes');
+const traitRouter = require('./traitRoutes');
+const languageRouter = require('./languageRoutes');
+const authController = require('../controllers/authController');
+
+const router = express.Router();
+
+router
+  .route('/:systemSlug/navigation')
+  .get(systemController.getSystemNavigation);
+router.route('/:systemSlug/character').get(systemController.getSystemCharacter);
+
+router
+  .route('/:systemSlug/introduction')
+  .get(systemController.getSystemIntroduction);
+
+router
+  .route('/')
+  .get(systemController.getAllSystems)
+  .post(authController.protect, authController.restrictTo('admin'), systemController.createSystem);
+
+router
+  .route('/:systemSlug')
+  .get(systemController.getSystem)
+  .patch(authController.protect, authController.restrictTo('admin'), systemController.updateSystem)
+  .delete(authController.protect, authController.restrictTo('admin'), systemController.deleteSystem);
+
+router.use('/:systemSlug/roles', roleRouter);
+router.use('/:systemSlug/races', raceRouter);
+router.use('/:systemSlug/lists', systemListRouter);
+router.use('/:systemSlug/traits', traitRouter);
+router.use('/:systemSlug/languages', languageRouter);
+
+module.exports = router;

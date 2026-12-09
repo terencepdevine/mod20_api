@@ -1,11 +1,9 @@
 const mongoose = require('mongoose');
-require('dotenv').config();
+const connectDB = require('./connectDB');
 
 async function fixRaceIndexes() {
   try {
-    // Connect to MongoDB (you'll need to update DATABASE_URI in .env with real credentials)
-    await mongoose.connect(process.env.DATABASE_URI);
-    console.log('Connected to MongoDB');
+    await connectDB();
 
     const db = mongoose.connection.db;
     const collection = db.collection('races');

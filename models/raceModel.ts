@@ -1,9 +1,165 @@
-import mongoose, { Schema } from 'mongoose';
-import { RaceType } from '@mod20/types';
+import mongoose, { Schema, Types } from 'mongoose';
+import { ProficiencyGrant, RaceFields, RaceSenseLink, RaceTraitLink, TraitUsesAmount } from '@mod20/types';
+import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 
 const setSlug = require('../utils/setSlug');
 
-const raceSchema = new Schema<RaceType>(
+// A sense on this race: the shared sense plus this race's range and note
+// (RaceSenseLink in @mod20/types)
+const raceSenseSchema = new Schema(
+  {
+    sense: {
+      type: Schema.Types.ObjectId,
+      ref: 'SystemListItem',
+      required: true
+    },
+    range: {
+      type: Number,
+      required: [true, 'A sense needs a range'],
+      min: [1, 'A sense range must be at least 1 foot'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'A sense range must be a whole number of feet'
+      }
+    },
+    note: {
+      type: String,
+      trim: true,
+      maxlength: [200, 'A sense note must have 200 characters or fewer']
+    }
+  },
+  { _id: false }
+);
+
+// A damage type or condition on this race (one of its defenses), with the
+// race's own note. refKey is the field holding the system list item id.
+const raceDefenseSchema = (refKey: 'damageType' | 'condition') =>
+  new Schema(
+    {
+      [refKey]: {
+        type: Schema.Types.ObjectId,
+        ref: 'SystemListItem',
+        required: true
+      },
+      note: {
+        type: String,
+        trim: true,
+        maxlength: [200, 'A defense note must have 200 characters or fewer']
+      }
+    },
+    { _id: false }
+  );
+
+// Defense lists, in display order (checked by the race controller)
+const raceDefenseField = (refKey: 'damageType' | 'condition') => ({
+  type: [raceDefenseSchema(refKey)],
+  default: []
+});
+
+// The mechanics of one trait on this race (RaceTraitLink in @mod20/types)
+const raceTraitSchema = new Schema(
+  {
+    trait: {
+      type: Schema.Types.ObjectId,
+      ref: 'Trait',
+      required: true
+    },
+    level: {
+      type: Number,
+      min: [1, 'A trait level must be at least 1'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'A trait level must be a whole number'
+      }
+    },
+    uses: {
+      type: new Schema(
+        {
+          amount: {
+            type: Schema.Types.Mixed,
+            required: true,
+            validate: {
+              validator: (amount: TraitUsesAmount) =>
+                amount === 'proficiencyBonus' || (Number.isInteger(amount) && (amount as number) >= 1),
+              message: "Trait uses must be a whole number of at least 1, or 'proficiencyBonus'"
+            }
+          },
+          recharge: {
+            type: String,
+            required: true,
+            enum: {
+              values: ['shortRest', 'longRest'],
+              message: "Trait uses must recharge on 'shortRest' or 'longRest'"
+            }
+          }
+        },
+        { _id: false }
+      ),
+      default: undefined
+    }
+  },
+  { _id: false }
+);
+// Proficiencies the trait grants on this race (Skillful: one skill of your choice)
+addProficiencyGrants(raceTraitSchema, 'proficiencies');
+
+// A titled lore section (RaceLoreSectionType in @mod20/types). Keeps its _id,
+// sent as `id`, so a section stays the same section across edits.
+const MAX_LORE_SECTIONS = 20;
+const raceLoreSectionSchema = new Schema(
+  {
+    title: {
+      type: String,
+      required: [true, 'A lore section needs a title'],
+      trim: true,
+      minlength: [1, 'A lore section needs a title'],
+      maxlength: [80, 'A lore section title must have 80 characters or fewer']
+    },
+    body: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    order: {
+      type: Number,
+      required: true
+    }
+  },
+  {
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+  }
+);
+
+// Stored shape: shared scalar fields plus ObjectId references.
+// Clients send RaceInput (ids) and receive RaceType (populated).
+interface RaceDocument extends RaceFields {
+  slug: string;
+  system: Types.ObjectId;
+  creatureType: Types.ObjectId; // SystemListItem of kind 'creature-types'
+  size: { options: Types.ObjectId[]; description?: string }; // SystemListItems of kind 'sizes'
+  traits: Array<
+    RaceTraitLink & { trait: Types.ObjectId; proficiencies: ProficiencyGrant<Types.ObjectId>[] }
+  >;
+  senses: Array<RaceSenseLink & { sense: Types.ObjectId }>; // SystemListItems of kind 'sense-types'
+  // SystemListItems of kind 'damage-types'
+  resistances: Array<{ damageType: Types.ObjectId; note?: string }>;
+  immunities: Array<{ damageType: Types.ObjectId; note?: string }>;
+  vulnerabilities: Array<{ damageType: Types.ObjectId; note?: string }>;
+  // SystemListItems of kind 'conditions'
+  conditionAdvantages: Array<{ condition: Types.ObjectId; note?: string }>;
+  conditionImmunities: Array<{ condition: Types.ObjectId; note?: string }>;
+  lore: Array<{ _id: Types.ObjectId; title: string; body: string; order: number }>;
+  // Retired from races; kept (hidden) until it moves to a Background entity
+  abilityScoreBonuses: Array<{ ability: Types.ObjectId; bonus: number }>;
+  // Subraces (one level deep; checked by the race controller)
+  parentRace: Types.ObjectId | null;
+  hiddenParentTraits: Types.ObjectId[]; // Ids of the parent's traits this subrace doesn't show
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const raceSchema = new Schema<RaceDocument>(
   {
     name: {
       type: String,
@@ -22,14 +178,35 @@ const raceSchema = new Schema<RaceType>(
       trim: true
     },
     system: {
-      type: String,
+      type: Schema.Types.ObjectId,
+      ref: 'System',
       required: true
     },
-    age: {
-      type: Number
+    // From the system's creature-types list (checked by the race controller)
+    creatureType: {
+      type: Schema.Types.ObjectId,
+      ref: 'SystemListItem',
+      required: [true, 'A Race must have a creature type']
     },
+    // Titled rich-text lore sections in order (RaceLoreSectionType)
+    lore: {
+      type: [raceLoreSectionSchema],
+      default: [],
+      validate: {
+        validator: (sections: unknown[]) => sections.length <= MAX_LORE_SECTIONS,
+        message: `A race can have at most ${MAX_LORE_SECTIONS} lore sections`
+      }
+    },
+    // Choices from the system's sizes list (checked by the race controller)
     size: {
-      type: String
+      options: {
+        type: [{ type: Schema.Types.ObjectId, ref: 'SystemListItem' }],
+        default: []
+      },
+      description: {
+        type: String,
+        trim: true
+      }
     },
     speedWalking: {
       type: Number
@@ -45,9 +222,6 @@ const raceSchema = new Schema<RaceType>(
     },
     speedBurrowing: {
       type: Number
-    },
-    languages: {
-      type: String
     },
     images: {
       type: [
@@ -93,54 +267,56 @@ const raceSchema = new Schema<RaceType>(
       ],
       default: []
     },
-    traits: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'Trait'
-      }
-    ],
-    abilityScoreBonuses: [
-      {
-        ability: {
-          type: Schema.Types.ObjectId,
-          ref: 'Ability',
-          required: true
-        },
-        bonus: {
-          type: Number,
-          required: true,
-          default: 0
+    // Senses in display order (checked by the race controller)
+    senses: {
+      type: [raceSenseSchema],
+      default: []
+    },
+    // Damage and condition defenses (RaceDamageDefenseType /
+    // RaceConditionDefenseType in @mod20/types). The race controller checks
+    // the items come from the system's lists, each in one list of its group.
+    resistances: raceDefenseField('damageType'),
+    immunities: raceDefenseField('damageType'),
+    vulnerabilities: raceDefenseField('damageType'),
+    conditionAdvantages: raceDefenseField('condition'),
+    conditionImmunities: raceDefenseField('condition'),
+    // Trait links in display order. The race controller checks the traits
+    // belong to the race's system and the level is within its max level.
+    traits: {
+      type: [raceTraitSchema],
+      default: []
+    },
+    features_description: {
+      type: String,
+      trim: true
+    },
+    // Retired from races (2014 rules): ability score increases belong to a
+    // future Background. Kept in the database but excluded from responses.
+    abilityScoreBonuses: {
+      type: [
+        {
+          ability: {
+            type: Schema.Types.ObjectId,
+            ref: 'Ability',
+            required: true
+          },
+          bonus: {
+            type: Number,
+            required: true,
+            default: 0
+          }
         }
-      }
-    ],
-    alignment: {
-      value: {
-        type: String,
-        default: 'True Neutral',
-        enum: {
-          values: [
-            'Lawful Good',
-            'Neutral Good',
-            'Chaotic Good',
-            'Lawful Neutral',
-            'True Neutral',
-            'Chaotic Neutral',
-            'Lawful Evil',
-            'Neutral Evil',
-            'Chaotic Evil',
-            null
-          ],
-          message: 'Alignment must be one of the 9 D&D alignments'
-        }
-      },
-      description: {
-        type: String,
-        trim: true,
-        maxlength: [
-          500,
-          'Alignment description must have less than 500 characters'
-        ]
-      }
+      ],
+      select: false
+    },
+    parentRace: {
+      type: Schema.Types.ObjectId,
+      ref: 'Race',
+      default: null
+    },
+    hiddenParentTraits: {
+      type: [{ type: Schema.Types.ObjectId, ref: 'Trait' }],
+      default: []
     },
     createdAt: {
       type: Date,
@@ -161,22 +337,59 @@ const raceSchema = new Schema<RaceType>(
 raceSchema.index({ name: 1, system: 1 }, { unique: true });
 raceSchema.index({ slug: 1, system: 1 }, { unique: true });
 
-raceSchema.pre('save', setSlug);
+raceSchema.pre('validate', setSlug);
 raceSchema.pre('findOneAndUpdate', setSlug);
 
-raceSchema.pre(/^find/, function(next) {
-  // if (this.options.skipPopulation) return next();
+// A race's subraces (races whose parentRace is this race)
+raceSchema.virtual('subraces', {
+  ref: 'Race',
+  localField: '_id',
+  foreignField: 'parentRace'
+});
+
+// Populated shape must match RaceType in @mod20/types
+raceSchema.pre(/^find/, function(this: any, next: () => void) {
+  if (this.options.skipPopulation) return next();
+
+  // Parent and subraces are summaries (RaceSummaryType). skipPopulation stops
+  // their own queries populating in turn (a parent's subraces' parent, ...).
+  const summaryOptions = { sort: { name: 1 }, skipPopulation: true };
 
   this.populate({
-    path: 'traits',
-    select: 'name description'
+    path: 'creatureType',
+    select: '-__v'
   }).populate({
-    path: 'abilityScoreBonuses.ability',
-    select: 'name'
-  });
+    // Size choices follow the list's own order (smallest to largest)
+    path: 'size.options',
+    select: '-__v',
+    options: { sort: { order: 1 } }
+  }).populate({
+    path: 'senses.sense',
+    select: '-__v'
+  }).populate({
+    path: [
+      'resistances.damageType',
+      'immunities.damageType',
+      'vulnerabilities.damageType',
+      'conditionAdvantages.condition',
+      'conditionImmunities.condition'
+    ].join(' '),
+    select: '-__v'
+  }).populate({
+    path: 'traits.trait',
+    select: '-__v'
+  }).populate({
+    // Skills or list items, by each grant's category (ProficiencyOptionType)
+    path: 'traits.proficiencies.options',
+    select: 'name description',
+    options: { skipPopulation: true }
+  })
+    .populate({ path: 'parentRace', select: 'name slug', options: summaryOptions })
+    // parentRace is selected so the virtual can match subraces to this race
+    .populate({ path: 'subraces', select: 'name slug parentRace', options: summaryOptions });
   next();
 });
 
-const Race = mongoose.model<RaceType>('Race', raceSchema);
+const Race = mongoose.model<RaceDocument>('Race', raceSchema);
 
 module.exports = Race;

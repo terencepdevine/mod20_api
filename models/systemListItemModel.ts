@@ -1,0 +1,74 @@
+import mongoose, { Schema, Model, Types } from 'mongoose';
+import { SystemListKind } from '@mod20/types';
+import { SYSTEM_LIST_KINDS } from '../utils/systemListKinds';
+
+const setSlug = require('../utils/setSlug');
+
+// Stored shape. Clients receive SystemListItemType and save SystemListInput.
+export interface SystemListItemDocument {
+  name: string;
+  slug: string;
+  order: number;
+  description?: string;
+  kind: SystemListKind;
+  system: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const systemListItemSchema = new Schema<SystemListItemDocument>(
+  {
+    name: {
+      type: String,
+      required: [true, 'A list item must have a name'],
+      trim: true,
+      maxlength: [40, 'A list item name must have 40 characters or fewer']
+    },
+    slug: {
+      type: String,
+      required: true,
+      lowercase: true
+    },
+    order: {
+      type: Number,
+      required: true,
+      default: 0
+    },
+    description: {
+      type: String,
+      trim: true
+    },
+    kind: {
+      type: String,
+      required: true,
+      enum: {
+        values: SYSTEM_LIST_KINDS,
+        message: 'Unknown list kind: {VALUE}'
+      }
+    },
+    system: {
+      type: Schema.Types.ObjectId,
+      ref: 'System',
+      required: true
+    }
+  },
+  {
+    timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+  }
+);
+
+// Names (and therefore slugs) are unique within one list of one system
+systemListItemSchema.index({ system: 1, kind: 1, slug: 1 }, { unique: true });
+systemListItemSchema.index({ system: 1, kind: 1, order: 1 });
+
+systemListItemSchema.pre('validate', setSlug);
+systemListItemSchema.pre('findOneAndUpdate', setSlug);
+
+const SystemListItem: Model<SystemListItemDocument> = mongoose.model<SystemListItemDocument>(
+  'SystemListItem',
+  systemListItemSchema
+);
+
+module.exports = SystemListItem;

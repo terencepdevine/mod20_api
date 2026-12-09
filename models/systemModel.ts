@@ -1,29 +1,54 @@
-import mongoose, { Schema, Document, Model } from 'mongoose';
+import mongoose, { Schema } from 'mongoose';
 import { SystemType } from '@mod20/types/src/SystemType';
+import { mentalSystemSchema } from './schemas';
 const setSlug = require('../utils/setSlug');
 
-// Mental tier subdocument schema - COMMENTED OUT until Condition model is properly set up
-// const mentalTierSchema = new Schema({
-//   minPercentage: {
-//     type: Number,
-//     required: true,
-//     min: 0,
-//     max: 100
-//   },
-//   maxPercentage: {
-//     type: Number,
-//     required: true,
-//     min: 0,
-//     max: 100
-//   },
-//   condition: {
-//     type: Schema.Types.ObjectId,
-//     ref: 'Condition',
-//     required: false
-//   }
-// }, { _id: true });
+// Mongoose document type extends SystemType but with Date instead of string for timestamps
+interface SystemDocument extends Omit<SystemType, 'createdAt' | 'updatedAt'> {
+  createdAt: Date;
+  updatedAt: Date;
+}
 
-const systemSchema = new Schema<SystemType>(
+// SystemIntroduction subdocument schema
+const systemIntroductionSchema = new Schema({
+  excerpt: String,
+  introduction: String,
+  featuredImageId: String,
+  thumbnailImageId: String
+}, { _id: false });
+
+// SystemGameplay subdocument schema
+const systemGameplaySchema = new Schema({
+  maxLevel: {
+    type: Number,
+    default: 20,
+    min: [1, 'Max level must be at least 1'],
+    max: [100, 'Max level must be 100 or less']
+  },
+  abilities: [{
+    type: Schema.Types.ObjectId,
+    ref: 'Ability'
+  }],
+  skills: [{
+    type: Schema.Types.ObjectId,
+    ref: 'Skill'
+  }],
+  languages: [{
+    type: Schema.Types.ObjectId,
+    ref: 'Language'
+  }],
+  mentalSystem: {
+    type: mentalSystemSchema,
+    default: () => ({ enabled: false })
+  }
+}, { _id: false });
+
+// SystemGuide subdocument schema (placeholder for future content)
+const systemGuideSchema = new Schema({
+  // TODO: Add GM-facing content fields
+}, { _id: false });
+
+const systemSchema = new Schema<SystemDocument>(
   {
     name: {
       type: String,
@@ -33,81 +58,46 @@ const systemSchema = new Schema<SystemType>(
       minlength: 4,
       maxlength: 40
     },
-    abilities: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'Ability'
-      }
-    ],
-    skills: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'Skill'
-      }
-    ],
     slug: {
       type: String
     },
+    isNew: {
+      type: Boolean,
+      default: true
+    },
+    backgroundImageId: {
+      type: String,
+      required: false
+    },
+
+    // Required nested sections
     introduction: {
-      type: String
+      type: systemIntroductionSchema,
+      default: () => ({})
     },
     character: {
       type: Schema.Types.ObjectId,
-      ref: 'SystemCharacter'
+      ref: 'SystemCharacter',
+      required: false // Will be created in pre-save hook
     },
-    backgroundImageId: String,
+    gameplay: {
+      type: systemGameplaySchema,
+      default: () => ({ mentalSystem: { enabled: false } })
+    },
+    guide: {
+      type: systemGuideSchema,
+      default: () => ({})
+    },
 
-    // Mental/Resilience System fields
-    mental: {
-      type: Boolean,
-      default: false
-    },
-    mentalName: {
-      type: String,
-      trim: true,
-      maxlength: 50
-    },
-    mentalConditions: [{
-      id: String,
-      name: String,
-      slug: String,
-      description: String,
-      severity: Number,
-      minPercentage: Number,
-      maxPercentage: Number,
-      system: String,
-      createdAt: {
-        type: Date,
-        default: Date.now
-      },
-      updatedAt: {
-        type: Date,
-        default: Date.now
-      }
-    }],
-    // mentalTiers: [mentalTierSchema], // COMMENTED OUT until Condition model is properly set up
-    backgroundColorFamily: {
-      type: String,
-      default: 'gray'
-    },
-    primaryColorFamily: {
-      type: String,
-      default: 'blue'
-    },
-    headerFontFamily: {
-      type: String,
-      default: 'rubik'
-    },
-    bodyFontFamily: {
-      type: String,
-      default: 'nunito-sans'
-    },
+    // Required timestamps
     createdAt: {
       type: Date,
+      required: true,
       default: Date.now
     },
     updatedAt: {
       type: Date,
+      required: true,
       default: Date.now
     }
   },
@@ -117,7 +107,7 @@ const systemSchema = new Schema<SystemType>(
   }
 );
 
-systemSchema.pre('save', setSlug);
+systemSchema.pre('validate', setSlug);
 systemSchema.pre('findOneAndUpdate', setSlug);
 
 systemSchema.pre('save', async function(this: SystemType, next: () => void) {
@@ -142,21 +132,21 @@ systemSchema.pre(/^find/, function(this: any, next: () => void) {
     path: 'character',
     select: '-__v'
   }).populate({
-    path: 'abilities',
+    path: 'gameplay.abilities',
     select: 'name description abbr order',
     options: { sort: { order: 1 } }
   }).populate({
-    path: 'skills',
+    path: 'gameplay.skills',
     select: 'name description'
+  }).populate({
+    path: 'gameplay.languages',
+    select: 'name description order',
+    options: { sort: { order: 1 } }
   });
-  // .populate({
-  //   path: 'mentalTiers.condition',
-  //   select: 'name description severity'
-  // }); // COMMENTED OUT until Condition model is properly set up
   next();
 });
 
-const System: Model<SystemType> = mongoose.model<SystemType>(
+const System = mongoose.model<SystemDocument>(
   'System',
   systemSchema
 );

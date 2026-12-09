@@ -6,6 +6,7 @@ import fs from 'fs';
 const Pdf = require('../models/pdfModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { PDF_LIBRARY_DIR, removePdfFile } from '../utils/mediaFiles';
 
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
@@ -18,7 +19,7 @@ const multerStorage = multer.diskStorage({
     file: Express.Multer.File,
     cb: (error: Error | null, destination: string) => void
   ) => {
-    const uploadPath = 'public/pdf/library';
+    const uploadPath = PDF_LIBRARY_DIR;
     // Ensure directory exists
     if (!fs.existsSync(uploadPath)) {
       fs.mkdirSync(uploadPath, { recursive: true });
@@ -136,10 +137,7 @@ exports.deletePdf = catchAsync(
     }
 
     // Delete file from filesystem
-    const filePath = path.join('public/pdf/library', pdf.filename);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
+    await removePdfFile(pdf.filename);
 
     // Delete from database
     await Pdf.findByIdAndDelete(pdfId);

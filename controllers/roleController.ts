@@ -1,100 +1,34 @@
 import { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
+import { findSystemId, systemSlugFilter as roleFilter } from '../utils/systemScope';
 
 const Role = require('../models/roleModel');
+const Feature = require('../models/featureModel');
+const System = require('../models/systemModel');
+const SystemCharacter = require('../models/systemCharacterModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-const factory = require('./handlerFactory');
 
-interface RequestWithFiles extends Request {
-  files?: Express.Multer.File[];
-}
+// Role routes are nested under /api/v1/systems/:systemSlug/roles
 
-exports.getAllRoles = factory.getAll(Role);
+exports.getAllRoles = catchAsync(
+  async (req: Request, res: Response) => {
+    const roles = await Role.find({ system: await findSystemId(req) }).sort('name');
 
-const multerStorage = multer.diskStorage({
-  destination: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, destination: string) => void
-  ) => {
-    cb(null, 'public/img/roles');
-  },
-  filename: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, filename: string) => void
-  ) => {
-    const ext = file.mimetype.split('/')[1];
-    const filename = `role-${req.params.sectionSlug}-${Date.now()}.${ext}`;
-    cb(null, filename);
+    res.status(200).json({
+      status: 'success',
+      results: roles.length,
+      data: roles
+    });
   }
-});
-
-const multerFilter = (
-  req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  if (file.mimetype.startsWith('image')) {
-    cb(null, true);
-  } else {
-    cb(new AppError('Not an image! Please upload only images.', 400));
-  }
-};
-
-const upload = multer({
-  storage: multerStorage,
-  fileFilter: multerFilter
-});
-
-exports.uploadRoleImages = upload.array('images', 9);
-
-// PDF upload configuration for character sheets
-const pdfStorage = multer.diskStorage({
-  destination: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, destination: string) => void
-  ) => {
-    cb(null, 'public/pdf/roles');
-  },
-  filename: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, filename: string) => void
-  ) => {
-    const ext = file.mimetype.split('/')[1];
-    const filename = `character-sheet-${req.params.sectionSlug}-${Date.now()}.${ext}`;
-    cb(null, filename);
-  }
-});
-
-const pdfFilter = (
-  req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  if (file.mimetype === 'application/pdf') {
-    cb(null, true);
-  } else {
-    cb(new AppError('Not a PDF! Please upload only PDF files.', 400));
-  }
-};
-
-const uploadPdf = multer({
-  storage: pdfStorage,
-  fileFilter: pdfFilter
-});
-
-exports.uploadCharacterSheet = uploadPdf.single('characterSheet');
+);
 
 exports.getRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const role = await Role.findOne({ slug: req.params.sectionSlug }).populate({
-      path: 'primaryAbility',
-      select: 'name description'
-    });
+    const role = await Role.findOne(
+      await roleFilter(req),
+      null,
+      { populateFeatures: true } // Enable feature population for single role query
+    );
     if (!role) return next(new AppError('No Role found with that Slug', 404));
 
     res.status(200).json({
@@ -108,15 +42,13 @@ exports.getRole = catchAsync(
 
 exports.createRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const newRole = await Role.create(req.body);
-    
+    // The system always comes from the URL, never the request body
+    const systemId = await findSystemId(req);
+    const newRole = await Role.create({ ...req.body, system: systemId });
+
     // Add the role to the SystemCharacter's roles array
-    const SystemCharacter = require('../models/systemCharacterModel');
-    const System = require('../models/systemModel');
-    
-    // Find the system and get its character
-    const system = await System.findById(req.body.system);
-    
+    const system = await System.findById(systemId, null, { skipPopulation: true });
+
     if (system && system.character) {
       await SystemCharacter.findByIdAndUpdate(
         system.character,
@@ -125,11 +57,8 @@ exports.createRole = catchAsync(
       );
     }
     
-    // Populate the role with primaryAbility like getRole does
-    const populatedRole = await Role.findById(newRole._id).populate({
-      path: 'primaryAbility',
-      select: 'name description'
-    });
+    // Re-fetch so the response is the populated RoleType shape
+    const populatedRole = await Role.findById(newRole._id);
 
     res.status(201).json({
       status: 'success',
@@ -139,32 +68,10 @@ exports.createRole = catchAsync(
     });
   }
 );
-// exports.updateRole = factory.updateOne(Role);
 
 exports.updateRole = catchAsync(
-  async (req: RequestWithFiles, res: Response, next: NextFunction) => {
-    // Handle file uploads (for new image uploads via file input)
-    if (req.files && req.files.length > 0) {
-      // Get existing images from the role
-      const existingRole = await Role.findOne({ slug: req.params.sectionSlug });
-      const existingImages = existingRole?.images || [];
-
-      // Add new image filenames with orderby values
-      const newImages = req.files.map((file, index) => ({
-        imageId: file.filename,
-        orderby: existingImages.length + index
-      }));
-      const allImages = [...existingImages, ...newImages];
-
-      // Ensure we don't exceed 9 images
-      if (allImages.length > 9) {
-        return next(new AppError('Cannot have more than 9 images. Please remove some existing images first.', 400));
-      }
-
-      req.body.images = allImages;
-    }
-
-    // Handle ordered image structure updates (from drag and drop reordering)
+  async (req: Request, res: Response, next: NextFunction) => {
+    // Images are media library ids, ordered (from drag and drop reordering)
     if (req.body.images && Array.isArray(req.body.images)) {
       // Validate the ordered images structure
       const isValidStructure = req.body.images.every((img: any) =>
@@ -205,104 +112,11 @@ exports.updateRole = catchAsync(
 
 
     const role = await Role.findOneAndUpdate(
-      { slug: req.params.sectionSlug },
+      await roleFilter(req),
       updateData,
       { new: true, runValidators: true }
-    ).populate({
-      path: 'primaryAbility',
-      select: 'name description'
-    });
+    );
     if (!role) return next(new AppError('No Role found with that slug', 404));
-
-    res.status(200).json({
-      status: 'success',
-      data: {
-        role: role
-      }
-    });
-  }
-);
-
-exports.deleteRoleImage = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { imageIndex } = req.params;
-    const role = await Role.findOne({ slug: req.params.sectionSlug });
-
-    if (!role) return next(new AppError('No Role found with that slug', 404));
-    if (!role.images || role.images.length === 0) {
-      return next(new AppError('No images found for this role', 404));
-    }
-
-    const index = parseInt(imageIndex);
-    if (index < 0 || index >= role.images.length) {
-      return next(new AppError('Invalid image index', 400));
-    }
-
-    // Remove image from array
-    role.images.splice(index, 1);
-    await role.save();
-
-    res.status(200).json({
-      status: 'success',
-      data: {
-        role: role
-      }
-    });
-  }
-);
-
-exports.addCharacterSheet = catchAsync(
-  async (req: Request & { file?: Express.Multer.File }, res: Response, next: NextFunction) => {
-    const role = await Role.findOne({ slug: req.params.sectionSlug });
-
-    if (!role) return next(new AppError('No Role found with that slug', 404));
-
-    // Validate uploaded file and name
-    if (!req.file) {
-      return next(new AppError('Please upload a PDF file', 400));
-    }
-
-    if (!req.body.name) {
-      return next(new AppError('Name is required for character sheet', 400));
-    }
-
-    const characterSheets = role.characterSheets || [];
-    const newSheet = {
-      name: req.body.name,
-      fileId: req.file.filename, // Use the uploaded file's filename
-      orderby: req.body.orderby !== undefined ? parseInt(req.body.orderby) : characterSheets.length
-    };
-
-    role.characterSheets = [...characterSheets, newSheet];
-    await role.save();
-
-    res.status(200).json({
-      status: 'success',
-      data: {
-        role: role
-      }
-    });
-  }
-);
-
-exports.deleteCharacterSheet = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { sheetIndex } = req.params;
-    const role = await Role.findOne({ slug: req.params.sectionSlug });
-
-    if (!role) return next(new AppError('No Role found with that slug', 404));
-    if (!role.characterSheets || role.characterSheets.length === 0) {
-      return next(new AppError('No character sheets found for this role', 404));
-    }
-
-    const index = parseInt(sheetIndex);
-    if (index < 0 || index >= role.characterSheets.length) {
-      return next(new AppError('Invalid character sheet index', 400));
-    }
-
-    // Remove character sheet from array
-    role.characterSheets.splice(index, 1);
-    await role.save();
 
     res.status(200).json({
       status: 'success',
@@ -315,15 +129,13 @@ exports.deleteCharacterSheet = catchAsync(
 
 exports.deleteRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const role = await Role.findOneAndDelete({ slug: req.params.sectionSlug });
+    const role = await Role.findOneAndDelete(await roleFilter(req));
     if (!role) return next(new AppError('No Role found with that slug', 404));
 
+    await Feature.deleteMany({ entity: role._id, entityType: 'Role' });
+
     // Remove the role from the SystemCharacter's roles array
-    const SystemCharacter = require('../models/systemCharacterModel');
-    const System = require('../models/systemModel');
-    
-    // Find the system and remove role from its character
-    const system = await System.findById(role.system);
+    const system = await System.findById(role.system, null, { skipPopulation: true });
     if (system && system.character) {
       await SystemCharacter.findByIdAndUpdate(
         system.character,
@@ -338,4 +150,3 @@ exports.deleteRole = catchAsync(
   }
 );
 
-// exports.deleteRole = factory.deleteOne(Role);

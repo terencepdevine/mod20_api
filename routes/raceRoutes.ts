@@ -1,7 +1,9 @@
-const express = require('express');
-const raceController = require('../controllers/raceController');
-const authController = require('./../controllers/authController');
+import express from 'express';
 
+const raceController = require('../controllers/raceController');
+const authController = require('../controllers/authController');
+
+// Mounted at /systems/:systemSlug/races
 const router = express.Router({ mergeParams: true });
 
 router
@@ -14,13 +16,5 @@ router
   .get(raceController.getRace)
   .patch(authController.protect, authController.restrictTo('admin'), raceController.updateRace)
   .delete(authController.protect, authController.restrictTo('admin'), raceController.deleteRace);
-
-router
-  .route('/:sectionSlug/character-sheets')
-  .post(authController.protect, authController.restrictTo('admin'), raceController.uploadCharacterSheet, raceController.addCharacterSheet);
-
-router
-  .route('/:sectionSlug/character-sheets/:sheetIndex')
-  .delete(authController.protect, authController.restrictTo('admin'), raceController.deleteCharacterSheet);
 
 module.exports = router;

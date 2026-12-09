@@ -1,9 +1,17 @@
-import mongoose, { Schema, Document, Model } from 'mongoose';
-import { TraitType } from '@mod20/types/src/TraitType';
+import mongoose, { Schema, Model, Types } from 'mongoose';
+import { TraitInput } from '@mod20/types';
 
 const setSlug = require('../utils/setSlug');
 
-const traitSchema = new Schema<TraitType>({
+// Stored shape. Clients send TraitInput and receive TraitType.
+interface TraitDocument extends TraitInput {
+  slug: string;
+  system: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const traitSchema = new Schema<TraitDocument>({
   name: { 
     type: String, 
     required: [true, 'A trait must have a name'],
@@ -47,9 +55,9 @@ traitSchema.index({ slug: 1, system: 1 }, { unique: true });
 traitSchema.index({ name: 1, system: 1 });
 
 // Add slug generation middleware
-traitSchema.pre('save', setSlug);
+traitSchema.pre('validate', setSlug);
 traitSchema.pre('findOneAndUpdate', setSlug);
 
-const Trait: Model<TraitType> = mongoose.model<TraitType>('Trait', traitSchema);
+const Trait: Model<TraitDocument> = mongoose.model<TraitDocument>('Trait', traitSchema);
 
 module.exports = Trait;

@@ -1,57 +1,407 @@
 import { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
+import { Types } from 'mongoose';
+import {
+  RaceSenseInput,
+  RaceSenseLink,
+  RaceTraitInput,
+  RaceLoreSectionInput,
+  SystemListKind,
+  TraitRecharge
+} from '@mod20/types';
+import { findSystemId, systemSlugFilter } from '../utils/systemScope';
+import { assertSystemListItem, assertSystemListItems, findSystemListItemId } from '../utils/systemListRefs';
+import { parseProficiencyGrants } from '../utils/proficiencyGrants';
+
+// New races are Humanoid unless the request says otherwise
+const DEFAULT_CREATURE_TYPE_SLUG = 'humanoid';
 
 const Race = require('../models/raceModel');
+const System = require('../models/systemModel');
+const SystemCharacter = require('../models/systemCharacterModel');
+const SystemListItem = require('../models/systemListItemModel');
+const Trait = require('../models/traitModel');
 const AppError = require('../utils/appError');
-const factory = require('./handlerFactory');
 const catchAsync = require('../utils/catchAsync');
 
-exports.getAllRaces = factory.getAll(Race);
+// Race routes are nested under /api/v1/systems/:systemSlug/races
 
-// PDF upload configuration for character sheets
-const pdfStorage = multer.diskStorage({
-  destination: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, destination: string) => void
-  ) => {
-    cb(null, 'public/pdf/races');
-  },
-  filename: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, filename: string) => void
-  ) => {
-    const ext = file.mimetype.split('/')[1];
-    const filename = `character-sheet-${req.params.sectionSlug}-${Date.now()}.${ext}`;
-    cb(null, filename);
+const TRAIT_RECHARGES: readonly TraitRecharge[] = ['shortRest', 'longRest'];
+
+/**
+ * Validates RaceTraitInput links and returns them ready to store: each trait
+ * belongs to the race's system and appears once, level is a whole number from
+ * 1 to the system's max level, and uses is a valid amount and recharge.
+ */
+const parseRaceTraits = async (
+  raw: unknown,
+  systemId: Types.ObjectId
+): Promise<RaceTraitInput[]> => {
+  if (!Array.isArray(raw)) throw new AppError('traits must be a list', 400);
+
+  const system = await System.findById(systemId, 'gameplay.maxLevel', { skipPopulation: true });
+  // The system exists (findSystemId resolved it); maxLevel has a schema default
+  const maxLevel: number = system.gameplay.maxLevel;
+
+  const links = raw.map((link: unknown, index: number) => {
+    const { trait, level, uses } = (link ?? {}) as Partial<RaceTraitInput>;
+    const position = `Trait ${index + 1}`;
+
+    if (typeof trait !== 'string' || !Types.ObjectId.isValid(trait)) {
+      throw new AppError(`${position} needs a trait`, 400);
+    }
+    if (level !== undefined && level !== null) {
+      if (!Number.isInteger(level) || level < 1 || level > maxLevel) {
+        throw new AppError(`${position}: level must be a whole number from 1 to ${maxLevel}`, 400);
+      }
+    }
+    if (uses !== undefined && uses !== null) {
+      const amountValid =
+        uses.amount === 'proficiencyBonus' || (Number.isInteger(uses.amount) && uses.amount >= 1);
+      if (!amountValid || !TRAIT_RECHARGES.includes(uses.recharge)) {
+        throw new AppError(
+          `${position}: uses need an amount (a whole number of at least 1, or 'proficiencyBonus') and a recharge ('shortRest' or 'longRest')`,
+          400
+        );
+      }
+    }
+
+    return {
+      trait,
+      ...(level !== undefined && level !== null && { level }),
+      ...(uses && { uses: { amount: uses.amount, recharge: uses.recharge } }),
+      proficiencies: (link as Partial<RaceTraitInput>)?.proficiencies
+    };
+  });
+
+  // Proficiency grants: options from this system, for each grant's category
+  for (const [index, link] of links.entries()) {
+    link.proficiencies = await parseProficiencyGrants(link.proficiencies, systemId, `Trait ${index + 1}`);
   }
-});
 
-const pdfFilter = (
-  req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  if (file.mimetype === 'application/pdf') {
-    cb(null, true);
-  } else {
-    cb(new AppError('Not a PDF! Please upload only PDF files.', 400));
+  const ids = links.map((link) => link.trait);
+  const inSystem = await Trait.countDocuments({ _id: { $in: ids }, system: systemId });
+  if (new Set(ids).size !== ids.length || inSystem !== ids.length) {
+    throw new AppError("Traits must be distinct traits from this system", 400);
+  }
+
+  return links;
+};
+
+// Notes on a race's senses and defenses are short plain text
+const NOTE_MAX_LENGTH = 200;
+
+/**
+ * An optional note, trimmed (undefined when empty); a 400 unless it's short text.
+ */
+const parseNote = (note: unknown, position: string): string | undefined => {
+  if (note !== undefined && note !== null && typeof note !== 'string') {
+    throw new AppError(`${position}: note must be text`, 400);
+  }
+  const trimmed = (note as string | null | undefined)?.trim();
+  if (trimmed && trimmed.length > NOTE_MAX_LENGTH) {
+    throw new AppError(`${position}: note must have ${NOTE_MAX_LENGTH} characters or fewer`, 400);
+  }
+  return trimmed || undefined;
+};
+
+/**
+ * Validates RaceSenseInput entries and returns them ready to store: each sense
+ * is a distinct item of the system's sense-types list, with a range of at least
+ * 1 foot and an optional short note.
+ */
+const parseRaceSenses = async (
+  raw: unknown,
+  systemId: Types.ObjectId
+): Promise<Array<RaceSenseLink & { sense: string }>> => {
+  if (!Array.isArray(raw)) throw new AppError('senses must be a list', 400);
+
+  const senses = raw.map((entry: unknown, index: number) => {
+    const { sense, range, note } = (entry ?? {}) as Partial<RaceSenseInput>;
+    const position = `Sense ${index + 1}`;
+
+    if (!Number.isInteger(range) || (range as number) < 1) {
+      throw new AppError(`${position}: range must be a whole number of feet, at least 1`, 400);
+    }
+    const trimmedNote = parseNote(note, position);
+
+    return {
+      sense: sense as string,
+      range: range as number,
+      ...(trimmedNote && { note: trimmedNote })
+    };
+  });
+
+  await assertSystemListItems(systemId, 'sense-types', senses.map((entry) => entry.sense), 'Senses');
+  return senses;
+};
+
+/**
+ * Validates lore sections (RaceLoreSectionInput) and returns them sorted by
+ * order and renumbered from 0. Each needs a text title and a numeric order;
+ * an id, when sent, keeps the existing section's id. Title length and the
+ * section limit are checked by the schema.
+ */
+const parseRaceLore = (raw: unknown): RaceLoreSectionInput[] => {
+  if (!Array.isArray(raw)) throw new AppError('lore must be a list of sections', 400);
+
+  const sections = raw.map((entry: unknown, index: number) => {
+    const { id, title, body, order } = (entry ?? {}) as Partial<RaceLoreSectionInput>;
+    const position = `Lore section ${index + 1}`;
+    if (typeof title !== 'string' || !title.trim()) {
+      throw new AppError(`${position} needs a title`, 400);
+    }
+    if (typeof order !== 'number' || !Number.isFinite(order)) {
+      throw new AppError(`${position} needs a numeric order`, 400);
+    }
+    if (body !== undefined && body !== null && typeof body !== 'string') {
+      throw new AppError(`${position}: body must be text`, 400);
+    }
+    if (id !== undefined && (typeof id !== 'string' || !Types.ObjectId.isValid(id))) {
+      throw new AppError(`${position} has an invalid id`, 400);
+    }
+    return { id, title, body: body ?? '', order };
+  });
+
+  return sections
+    .sort((a, b) => a.order - b.order)
+    .map(({ id, ...section }, order) => ({ ...section, order, ...(id && { _id: id }) }));
+};
+
+interface StoredRace {
+  _id: Types.ObjectId;
+  name: string;
+  creatureType: Types.ObjectId;
+  parentRace: Types.ObjectId | null;
+  hiddenParentTraits: Types.ObjectId[];
+  traits: Array<{ trait: Types.ObjectId }>;
+}
+
+const toIds = (values: Array<Types.ObjectId | string>) => values.map((value) => value.toString());
+
+type DefenseField =
+  | 'resistances'
+  | 'immunities'
+  | 'vulnerabilities'
+  | 'conditionAdvantages'
+  | 'conditionImmunities';
+type DefenseRefKey = 'damageType' | 'condition';
+
+/**
+ * Defense lists by group. Each group's lists pick from one system list, and an
+ * item can be in only one list of its group (a race can't both resist and be
+ * vulnerable to Fire).
+ */
+const DEFENSE_GROUPS: Array<{
+  kind: SystemListKind;
+  refKey: DefenseRefKey;
+  lists: Array<{ field: DefenseField; label: string; entryLabel: string }>;
+}> = [
+  {
+    kind: 'damage-types',
+    refKey: 'damageType',
+    lists: [
+      { field: 'resistances', label: 'Resistances', entryLabel: 'Resistance' },
+      { field: 'immunities', label: 'Immunities', entryLabel: 'Immunity' },
+      { field: 'vulnerabilities', label: 'Vulnerabilities', entryLabel: 'Vulnerability' }
+    ]
+  },
+  {
+    kind: 'conditions',
+    refKey: 'condition',
+    lists: [
+      { field: 'conditionAdvantages', label: 'Condition advantages', entryLabel: 'Condition advantage' },
+      { field: 'conditionImmunities', label: 'Condition immunities', entryLabel: 'Condition immunity' }
+    ]
+  }
+];
+
+const DEFENSE_FIELDS = DEFENSE_GROUPS.flatMap(({ lists }) => lists.map(({ field }) => field));
+
+// A stored race with its defense lists, for updates
+type StoredRaceWithDefenses = StoredRace &
+  Record<DefenseField, Array<Partial<Record<DefenseRefKey, Types.ObjectId>>>>;
+
+/**
+ * Validates the defense lists in a create (current = null) or update request
+ * and normalises them in body: entries are items of the group's system list
+ * with an optional short note. Lists the request leaves out keep their stored
+ * entries, and count when checking each item is in only one list of its group.
+ */
+const applyRaceDefenses = async (
+  body: Record<string, unknown>,
+  systemId: Types.ObjectId,
+  current: StoredRaceWithDefenses | null
+): Promise<void> => {
+  for (const { kind, refKey, lists } of DEFENSE_GROUPS) {
+    if (lists.every(({ field }) => body[field] === undefined)) continue;
+
+    const groupIds: Array<{ label: string; ids: string[] }> = [];
+    for (const { field, label, entryLabel } of lists) {
+      const raw = body[field];
+      if (raw === undefined) {
+        const stored = current?.[field] ?? [];
+        groupIds.push({ label, ids: toIds(stored.map((entry) => entry[refKey] as Types.ObjectId)) });
+        continue;
+      }
+      if (!Array.isArray(raw)) throw new AppError(`${label} must be a list`, 400);
+
+      const entries = raw.map((entry: unknown, index: number) => {
+        const { [refKey]: item, note } = (entry ?? {}) as Record<string, unknown>;
+        return { item, note: parseNote(note, `${entryLabel} ${index + 1}`) };
+      });
+      const ids = entries.map(({ item }) => item as string);
+      await assertSystemListItems(systemId, kind, ids, label);
+
+      body[field] = entries.map(({ item, note }) => ({ [refKey]: item, ...(note && { note }) }));
+      groupIds.push({ label, ids });
+    }
+
+    // Each item in at most one list of the group
+    const inLists = new Map<string, string[]>();
+    for (const { label, ids } of groupIds) {
+      for (const id of ids) inLists.set(id, [...(inLists.get(id) ?? []), label]);
+    }
+    const conflicts = [...inLists].filter(([, labels]) => labels.length > 1);
+    if (conflicts.length) {
+      const names = await SystemListItem.find({ _id: { $in: conflicts.map(([id]) => id) } }, 'name');
+      const nameOf = (id: string) =>
+        names.find((item: { _id: Types.ObjectId; name: string }) => item._id.equals(id))?.name ?? id;
+      throw new AppError(
+        conflicts
+          .map(([id, labels]) => `"${nameOf(id)}" can only be in one of ${labels.join(' and ')}`)
+          .join('; '),
+        400
+      );
+    }
   }
 };
 
-const uploadPdf = multer({
-  storage: pdfStorage,
-  fileFilter: pdfFilter
-});
+const traitNames = async (ids: string[]) =>
+  (await Trait.find({ _id: { $in: ids } }, 'name')).map((trait: { name: string }) => trait.name).join(', ');
 
-exports.uploadCharacterSheet = uploadPdf.single('characterSheet');
+/**
+ * Applies the subrace rules to a create (current = null) or update request and
+ * normalises req.body.parentRace / hiddenParentTraits:
+ * - the parent is a race in the same system, not the race itself, and not a
+ *   subrace; a race that has subraces can't become one (one level deep)
+ * - hiddenParentTraits are distinct traits of the parent (none without a parent;
+ *   cleared when the parent changes and the request doesn't send new ones)
+ * - the race's own traits don't repeat a trait the parent still shows
+ * - when a parent race's traits change, its subraces' own traits don't repeat
+ *   one of the new parent traits they show
+ * Returns the parent race, if any.
+ */
+const applyRaceHierarchy = async (
+  body: Record<string, unknown>,
+  systemId: Types.ObjectId,
+  current: StoredRace | null
+): Promise<StoredRace | null> => {
+  if (body.parentRace === '') body.parentRace = null;
+  const parentChanged = body.parentRace !== undefined;
+  const parentId = parentChanged
+    ? (body.parentRace as string | null)
+    : current?.parentRace?.toString() ?? null;
+
+  const ownTraitIds = body.traits !== undefined
+    ? (body.traits as Array<{ trait: string }>).map((link) => link.trait)
+    : toIds(current?.traits.map((link) => link.trait) ?? []);
+
+  // A parent race whose traits change must stay consistent with its subraces
+  if (current && body.traits !== undefined) {
+    const subraces: StoredRace[] = await Race.find(
+      { parentRace: current._id },
+      'name traits hiddenParentTraits',
+      { skipPopulation: true }
+    );
+    for (const subrace of subraces) {
+      const hidden = new Set(toIds(subrace.hiddenParentTraits));
+      const shown = ownTraitIds.filter((id) => !hidden.has(id));
+      const subraceOwn = new Set(toIds(subrace.traits.map((link) => link.trait)));
+      const clashes = shown.filter((id) => subraceOwn.has(id));
+      if (clashes.length) {
+        throw new AppError(
+          `Subrace "${subrace.name}" already has ${await traitNames(clashes)}. Remove it from the subrace (or hide the parent's) first.`,
+          400
+        );
+      }
+    }
+  }
+
+  if (!parentId) {
+    const hidden = body.hiddenParentTraits;
+    if (Array.isArray(hidden) && hidden.length) {
+      throw new AppError('Only subraces can hide parent traits', 400);
+    }
+    if (parentChanged || hidden !== undefined) body.hiddenParentTraits = [];
+    return null;
+  }
+
+  if (!Types.ObjectId.isValid(parentId)) {
+    throw new AppError('Parent race must be a race in this system', 400);
+  }
+  if (current && current._id.equals(parentId)) {
+    throw new AppError("A race can't be its own parent", 400);
+  }
+  const parent: StoredRace | null = await Race.findOne(
+    { _id: parentId, system: systemId },
+    'name creatureType parentRace traits',
+    { skipPopulation: true }
+  );
+  if (!parent) throw new AppError('Parent race must be a race in this system', 400);
+  if (parent.parentRace) {
+    throw new AppError(`"${parent.name}" is a subrace, and subraces can't have subraces`, 400);
+  }
+  if (current && parentChanged && (await Race.exists({ parentRace: current._id }))) {
+    throw new AppError(`"${current.name}" has subraces, so it can't become a subrace`, 400);
+  }
+
+  // Hidden traits: sent, kept from before, or cleared when the parent changes
+  const hiddenIds: string[] =
+    body.hiddenParentTraits !== undefined
+      ? (body.hiddenParentTraits as string[])
+      : parentChanged
+        ? []
+        : toIds(current?.hiddenParentTraits ?? []);
+  const parentTraitIds = toIds(parent.traits.map((link) => link.trait));
+  if (
+    !Array.isArray(hiddenIds) ||
+    new Set(hiddenIds).size !== hiddenIds.length ||
+    hiddenIds.some((id) => typeof id !== 'string' || !parentTraitIds.includes(id))
+  ) {
+    throw new AppError("Hidden parent traits must be distinct traits of the parent race", 400);
+  }
+  body.hiddenParentTraits = hiddenIds;
+
+  // Own traits can't repeat a trait the parent still shows
+  const shownParentTraits = parentTraitIds.filter((id) => !hiddenIds.includes(id));
+  const repeated = ownTraitIds.filter((id) => shownParentTraits.includes(id));
+  if (repeated.length) {
+    throw new AppError(
+      `${await traitNames(repeated)} already comes from "${parent.name}". Hide the parent's to give this subrace its own version.`,
+      400
+    );
+  }
+
+  return parent;
+};
+
+exports.getAllRaces = catchAsync(
+  async (req: Request, res: Response) => {
+    const races = await Race.find({ system: await findSystemId(req) }).sort('name');
+
+    res.status(200).json({
+      status: 'success',
+      results: races.length,
+      data: races
+    });
+  }
+);
 
 exports.getRace = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const race = await Race.findOne({ slug: req.params.sectionSlug });
+    const race = await Race.findOne(await systemSlugFilter(req));
     if (!race) return next(new AppError('No Race found with that Slug', 404));
-    
+
     res.status(200).json({
       status: 'success',
       data: {
@@ -64,22 +414,46 @@ exports.getRace = catchAsync(
 
 exports.createRace = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    // Process traits array to extract trait IDs in order
-    if (req.body.traits && Array.isArray(req.body.traits)) {
-      req.body.traits = req.body.traits
-        .sort((a: any, b: any) => (a.order || 0) - (b.order || 0))
-        .map((t: any) => t.trait);
+    // Ability score bonuses are retired from races (they belong to a future Background)
+    delete req.body.abilityScoreBonuses;
+
+    // The system always comes from the URL, never the request body
+    const systemId = await findSystemId(req);
+
+    // Trait links: traits from this system, levels within its max level
+    if (req.body.traits !== undefined) {
+      req.body.traits = await parseRaceTraits(req.body.traits, systemId);
+    }
+    // Senses: distinct senses from the system's list, each with a range
+    if (req.body.senses !== undefined) {
+      req.body.senses = await parseRaceSenses(req.body.senses, systemId);
+    }
+    // Damage and condition defenses from the system's lists
+    await applyRaceDefenses(req.body, systemId, null);
+    // Lore sections, in order
+    if (req.body.lore !== undefined) req.body.lore = parseRaceLore(req.body.lore);
+
+    // Subrace rules (parent, hidden parent traits)
+    const parent = await applyRaceHierarchy(req.body, systemId, null);
+
+    // Creature type comes from the system's list. A subrace defaults to its
+    // parent's, any other race to Humanoid.
+    if (!req.body.creatureType) {
+      req.body.creatureType = parent
+        ? parent.creatureType
+        : await findSystemListItemId(systemId, 'creature-types', DEFAULT_CREATURE_TYPE_SLUG);
+    }
+    if (req.body.creatureType) {
+      await assertSystemListItem(systemId, 'creature-types', String(req.body.creatureType), 'Creature type');
+    }
+    if (req.body.size !== undefined) {
+      await assertSystemListItems(systemId, 'sizes', req.body.size?.options, 'Size options');
     }
 
-    const newRace = await Race.create(req.body);
+    const newRace = await Race.create({ ...req.body, system: systemId });
 
     // Add the race to the SystemCharacter's races array
-    const SystemCharacter = require('../models/systemCharacterModel');
-    const System = require('../models/systemModel');
-    
-    // Find the system and get its character
-    const system = await System.findById(req.body.system);
-    
+    const system = await System.findById(systemId, null, { skipPopulation: true });
     if (system && system.character) {
       await SystemCharacter.findByIdAndUpdate(
         system.character, 
@@ -88,10 +462,13 @@ exports.createRace = catchAsync(
       );
     }
 
+    // Re-fetch so the response is the populated RaceType shape
+    const populatedRace = await Race.findById(newRace._id);
+
     res.status(201).json({
       status: 'success',
       data: {
-        race: newRace
+        race: populatedRace
       }
     });
   }
@@ -134,15 +511,40 @@ exports.updateRace = catchAsync(
       req.body.characterSheets = req.body.characterSheets.sort((a: any, b: any) => a.orderby - b.orderby);
     }
 
-    // Process traits array to extract trait IDs in order
-    if (req.body.traits && Array.isArray(req.body.traits)) {
-      console.log('Original traits:', JSON.stringify(req.body.traits));
-      const sortedTraits = req.body.traits
-        .sort((a: any, b: any) => (a.order || 0) - (b.order || 0));
-      console.log('Sorted traits:', JSON.stringify(sortedTraits));
-      const traitIds = sortedTraits.map((t: any) => t.trait);
-      console.log('Final trait IDs:', JSON.stringify(traitIds));
-      req.body.traits = traitIds;
+    // Ability score bonuses are retired from races (they belong to a future Background)
+    delete req.body.abilityScoreBonuses;
+
+    const systemId = await findSystemId(req);
+    const current: StoredRaceWithDefenses | null = await Race.findOne(
+      { slug: req.params.sectionSlug, system: systemId },
+      ['name creatureType parentRace hiddenParentTraits traits', ...DEFENSE_FIELDS].join(' '),
+      { skipPopulation: true }
+    );
+    if (!current) return next(new AppError('No Race found with that slug', 404));
+
+    // Trait links: traits from this system, levels within its max level
+    if (req.body.traits !== undefined) {
+      req.body.traits = await parseRaceTraits(req.body.traits, systemId);
+    }
+    // Senses: distinct senses from the system's list, each with a range
+    if (req.body.senses !== undefined) {
+      req.body.senses = await parseRaceSenses(req.body.senses, systemId);
+    }
+    // Damage and condition defenses; lists left out keep their entries
+    await applyRaceDefenses(req.body, systemId, current);
+    // Lore sections, in order; sections sent with an id keep it
+    if (req.body.lore !== undefined) req.body.lore = parseRaceLore(req.body.lore);
+
+    // Subrace rules. An update that leaves parentRace out keeps the existing parent.
+    await applyRaceHierarchy(req.body, systemId, current);
+
+    // A creature type, when changed, must come from the system's list
+    if (req.body.creatureType !== undefined) {
+      await assertSystemListItem(systemId, 'creature-types', req.body.creatureType, 'Creature type');
+    }
+    // Size choices, when changed, must come from the system's list
+    if (req.body.size !== undefined) {
+      await assertSystemListItems(systemId, 'sizes', req.body.size?.options, 'Size options');
     }
 
     // Remove system field from updates to preserve existing system association
@@ -153,74 +555,19 @@ exports.updateRace = catchAsync(
     updateData.updatedAt = new Date();
 
     const race = await Race.findOneAndUpdate(
-      { slug: req.params.sectionSlug },
+      { _id: current._id },
       updateData,
       { new: true, runValidators: true }
     );
 
-    if (!race) return next(new AppError('No Race found with that slug', 404));
-
-    res.status(200).json({
-      status: 'success',
-      data: {
-        race: race
-      }
-    });
-  }
-);
-
-exports.addCharacterSheet = catchAsync(
-  async (req: Request & { file?: Express.Multer.File }, res: Response, next: NextFunction) => {
-    const race = await Race.findOne({ slug: req.params.sectionSlug });
-
-    if (!race) return next(new AppError('No Race found with that slug', 404));
-
-    // Validate uploaded file and name
-    if (!req.file) {
-      return next(new AppError('Please upload a PDF file', 400));
+    // Subraces can only hide traits the parent still has
+    if (req.body.traits !== undefined) {
+      const traitIds = (req.body.traits as Array<{ trait: string }>).map((link) => link.trait);
+      await Race.updateMany(
+        { parentRace: current._id },
+        { $pull: { hiddenParentTraits: { $nin: traitIds } } }
+      );
     }
-
-    if (!req.body.name) {
-      return next(new AppError('Name is required for character sheet', 400));
-    }
-
-    const characterSheets = race.characterSheets || [];
-    const newSheet = {
-      name: req.body.name,
-      fileId: req.file.filename, // Use the uploaded file's filename
-      orderby: req.body.orderby !== undefined ? parseInt(req.body.orderby) : characterSheets.length
-    };
-
-    race.characterSheets = [...characterSheets, newSheet];
-    await race.save();
-
-    res.status(200).json({
-      status: 'success',
-      data: {
-        race: race
-      }
-    });
-  }
-);
-
-exports.deleteCharacterSheet = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { sheetIndex } = req.params;
-    const race = await Race.findOne({ slug: req.params.sectionSlug });
-
-    if (!race) return next(new AppError('No Race found with that slug', 404));
-    if (!race.characterSheets || race.characterSheets.length === 0) {
-      return next(new AppError('No character sheets found for this race', 404));
-    }
-
-    const index = parseInt(sheetIndex);
-    if (index < 0 || index >= race.characterSheets.length) {
-      return next(new AppError('Invalid character sheet index', 400));
-    }
-
-    // Remove character sheet from array
-    race.characterSheets.splice(index, 1);
-    await race.save();
 
     res.status(200).json({
       status: 'success',
@@ -233,9 +580,29 @@ exports.deleteCharacterSheet = catchAsync(
 
 exports.deleteRace = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const race = await Race.findOneAndDelete({ slug: req.params.sectionSlug });
+    const filter = await systemSlugFilter(req);
+    const existing = await Race.findOne(filter, 'name', { skipPopulation: true });
+    if (!existing) return next(new AppError('No Race found with that slug', 404));
 
-    if (!race) return next(new AppError('No Race found with that slug', 404));
+    // A race with subraces can't be deleted until they're deleted or moved
+    const subraces = await Race.find({ parentRace: existing._id }, 'name', { skipPopulation: true });
+    if (subraces.length) {
+      return next(new AppError(
+        `"${existing.name}" still has subraces (${subraces.map((subrace: { name: string }) => subrace.name).join(', ')}). Delete them or give them another parent first.`,
+        400
+      ));
+    }
+
+    const race = await Race.findOneAndDelete({ _id: existing._id });
+
+    // Remove the race from the SystemCharacter's races array
+    const system = await System.findById(race.system, null, { skipPopulation: true });
+    if (system && system.character) {
+      await SystemCharacter.findByIdAndUpdate(
+        system.character,
+        { $pull: { races: race._id } }
+      );
+    }
 
     res.status(204).json({
       status: 'success',

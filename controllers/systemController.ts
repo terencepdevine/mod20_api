@@ -1,48 +1,25 @@
 import { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
+import { Types } from 'mongoose';
 
 // Models
 const System = require('../models/systemModel');
 const SystemCharacter = require('../models/systemCharacterModel');
 const Ability = require('../models/abilityModel');
 const Skill = require('../models/skillModel');
+const Language = require('../models/languageModel');
 const Role = require('../models/roleModel');
 const Race = require('../models/raceModel');
+const Feature = require('../models/featureModel');
+const Trait = require('../models/traitModel');
+const SystemListItem = require('../models/systemListItemModel');
 
 // Utils
+import { seedSystemLists } from '../utils/seedSystemLists';
+import { deleteSystemMedia } from '../utils/mediaFiles';
+import { findItemsInUse, SKILL_REFERENCES } from '../utils/systemListRefs';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 const factory = require('./handlerFactory');
-
-// =============================================================================
-// MULTER CONFIGURATION FOR IMAGE UPLOADS
-// =============================================================================
-
-const multerStorage = multer.diskStorage({
-  destination: (req: any, file: any, cb: any) => {
-    cb(null, 'public/img/systems');
-  },
-  filename: (req: any, file: any, cb: any) => {
-    const ext = file.mimetype.split('/')[1];
-    const filename = `system-background-${req.params.systemSlug}-${Date.now()}.${ext}`;
-    cb(null, filename);
-  }
-});
-
-const multerFilter = (req: any, file: any, cb: any) => {
-  if (file.mimetype.startsWith('image')) {
-    cb(null, true);
-  } else {
-    cb(new AppError('Not an image! Please upload only images.', 400), false);
-  }
-};
-
-const upload = multer({
-  storage: multerStorage,
-  fileFilter: multerFilter
-});
-
-exports.uploadBackgroundImage = upload.single('backgroundImage');
 
 // =============================================================================
 // UTILITY FUNCTIONS
@@ -110,6 +87,30 @@ const createSystemSkills = async (skills: any[], systemId: string, abilityIdMap:
   return skillIds;
 };
 
+/**
+ * Creates languages for a system and returns their IDs
+ */
+const createSystemLanguages = async (languages: any[], systemId: string): Promise<string[]> => {
+  if (!languages || !Array.isArray(languages)) return [];
+
+  const languageIds = [];
+
+  for (let i = 0; i < languages.length; i++) {
+    const languageData = languages[i];
+    if (languageData.name && languageData.name.trim()) {
+      const language = await Language.create({
+        name: languageData.name.trim(),
+        description: languageData.description || '',
+        system: systemId,
+        order: languageData.order !== undefined ? languageData.order : i
+      });
+      languageIds.push(language._id);
+    }
+  }
+
+  return languageIds;
+};
+
 
 /**
  * Cascade delete all system-related data
@@ -121,7 +122,13 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
     Race.deleteMany({ system: systemId }),
     Ability.deleteMany({ system: systemId }),
     Skill.deleteMany({ system: systemId }),
-    characterId ? SystemCharacter.findByIdAndDelete(characterId) : Promise.resolve()
+    Language.deleteMany({ system: systemId }),
+    Feature.deleteMany({ system: systemId }),
+    Trait.deleteMany({ system: systemId }),
+    SystemListItem.deleteMany({ system: systemId }),
+    // Image and Pdf records plus their files on disk
+    deleteSystemMedia(systemId),
+    characterId ? SystemCharacter.deleteOne({ _id: characterId }) : Promise.resolve()
   ]);
 };
 
@@ -145,10 +152,32 @@ exports.getSystem = catchAsync(async (req: Request, res: Response, next: NextFun
 });
 
 exports.createSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const { abilities, skills, ...systemData } = req.body;
+  const { gameplay, ...systemData } = req.body;
+  const abilities = gameplay?.abilities;
+  const skills = gameplay?.skills;
+  const languages = gameplay?.languages;
+
+  // Ensure nested sections exist with defaults
+  if (!systemData.introduction) systemData.introduction = {};
+  if (!systemData.gameplay) systemData.gameplay = { mentalSystem: { enabled: false } };
+  if (!systemData.guide) systemData.guide = {};
+
+  // Merge gameplay data if provided
+  if (gameplay) {
+    systemData.gameplay = {
+      ...systemData.gameplay,
+      ...gameplay,
+      abilities: [], // Will be populated below
+      skills: [], // Will be populated below
+      languages: [] // Will be populated below
+    };
+  }
 
   // Create the system first
   const system = await System.create(systemData);
+
+  // Seed the system's lists (creature types, sizes, ...) with 5e defaults
+  await seedSystemLists(system._id);
 
   // Handle abilities creation if provided
   let abilityIdMap = new Map<string, string>();
@@ -156,7 +185,8 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
     const { ids: abilityIds, idMap } = await createSystemAbilities(abilities, system._id);
     abilityIdMap = idMap;
     if (abilityIds.length > 0) {
-      system.abilities = abilityIds;
+      if (!system.gameplay) system.gameplay = { mentalSystem: { enabled: false } };
+      system.gameplay.abilities = abilityIds;
     }
   }
 
@@ -164,24 +194,38 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   if (skills && Array.isArray(skills)) {
     const skillIds = await createSystemSkills(skills, system._id, abilityIdMap);
     if (skillIds.length > 0) {
-      system.skills = skillIds;
+      if (!system.gameplay) system.gameplay = { mentalSystem: { enabled: false } };
+      system.gameplay.skills = skillIds;
     }
   }
 
-  // Save if we added abilities or skills
-  if ((abilities && abilities.length > 0) || (skills && skills.length > 0)) {
+  // Handle languages creation if provided
+  if (languages && Array.isArray(languages)) {
+    const languageIds = await createSystemLanguages(languages, system._id);
+    if (languageIds.length > 0) {
+      if (!system.gameplay) system.gameplay = { mentalSystem: { enabled: false } };
+      system.gameplay.languages = languageIds;
+    }
+  }
+
+  // Save if we added abilities, skills, or languages
+  if ((abilities && abilities.length > 0) || (skills && skills.length > 0) || (languages && languages.length > 0)) {
     await system.save();
   }
 
-  // Populate abilities and skills for response
+  // Populate abilities, skills, and languages for response
   await system.populate([
     {
-      path: 'abilities',
+      path: 'gameplay.abilities',
       options: { sort: { order: 1 } }
     },
     {
-      path: 'skills',
+      path: 'gameplay.skills',
       select: 'name description relatedAbility'
+    },
+    {
+      path: 'gameplay.languages',
+      options: { sort: { order: 1 } }
     }
   ]);
 
@@ -191,13 +235,11 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   });
 });
 
-exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunction) => {
-  const { abilities, skills, ...systemUpdates } = req.body;
-  
-  // Handle file upload
-  if (req.file) {
-    systemUpdates.backgroundImage = req.file.filename;
-  }
+exports.updateSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+  const { gameplay, introduction, guide, ...systemUpdates } = req.body;
+  const abilities = gameplay?.abilities;
+  const skills = gameplay?.skills;
+  const languages = gameplay?.languages;
 
   // Find the existing system
   const existingSystem = await System.findOne({ slug: req.params.systemSlug });
@@ -205,26 +247,77 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
     return next(new AppError('No System found with that Slug', 404));
   }
 
+  // Skills left out of the update are deleted, unless a race or role uses them
+  if (Array.isArray(skills)) {
+    const keptIds = skills
+      .map((skill: { id?: unknown }) => skill?.id?.toString())
+      .filter((id: string | undefined): id is string => !!id && Types.ObjectId.isValid(id));
+    const removed = await Skill.find(
+      { system: existingSystem._id, _id: { $nin: keptIds } },
+      'name',
+      { skipPopulation: true }
+    );
+    const inUse = await findItemsInUse(SKILL_REFERENCES, removed);
+    if (inUse.length) {
+      return next(new AppError(`Can't remove skills that are in use. ${inUse.join('. ')}.`, 400));
+    }
+  }
+
+  // Handle introduction updates (merge with existing)
+  if (introduction) {
+    systemUpdates.introduction = {
+      ...existingSystem.introduction?.toObject(),
+      ...introduction
+    };
+  }
+
+  // Handle gameplay updates (will be built up below)
+  if (!systemUpdates.gameplay) systemUpdates.gameplay = {};
+
+  // Preserve existing gameplay fields if not being updated
+  if (existingSystem.gameplay) {
+    systemUpdates.gameplay = {
+      ...existingSystem.gameplay.toObject(),
+      ...systemUpdates.gameplay
+    };
+  }
+
+  // Handle mental system updates
+  if (gameplay?.mentalSystem) {
+    systemUpdates.gameplay.mentalSystem = {
+      ...existingSystem.gameplay?.mentalSystem,
+      ...gameplay.mentalSystem
+    };
+  }
+
+  // Handle guide updates
+  if (guide) {
+    systemUpdates.guide = {
+      ...existingSystem.guide,
+      ...guide
+    };
+  }
+
   // Handle abilities update if provided
   let abilityIdMap = new Map<string, string>();
-  
+
   // First, build a map of ALL existing abilities for the system (for skill references)
   const allExistingAbilities = await Ability.find({ system: existingSystem._id });
   allExistingAbilities.forEach((ability: any) => {
     abilityIdMap.set(ability._id.toString(), ability._id.toString());
   });
-  
+
   if (abilities && Array.isArray(abilities)) {
     const abilityIds = [];
-    
+
     // Get current abilities for comparison
     const currentAbilities = await Ability.find({ system: existingSystem._id });
     const currentAbilityIds = currentAbilities.map((ability: any) => ability._id.toString());
-    
+
     // Process each ability in the submitted list
     for (let i = 0; i < abilities.length; i++) {
       const abilityData = abilities[i];
-      
+
       if (abilityData.id && currentAbilityIds.includes(abilityData.id.toString())) {
         // Update existing ability (name, description, abbr, order) but preserve ObjectId
         await Ability.findByIdAndUpdate(abilityData.id, {
@@ -252,11 +345,11 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
         }
       }
     }
-    
+
     // Find abilities that were removed
     const newAbilityIds = abilityIds.map((id: any) => id.toString());
     const abilitiesToDelete = currentAbilityIds.filter((id: string) => !newAbilityIds.includes(id));
-    
+
     if (abilitiesToDelete.length > 0) {
       // Clean up references in roles before deleting abilities
       await Role.updateMany(
@@ -267,23 +360,23 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
         { savingThrows: { $in: abilitiesToDelete } },
         { $pullAll: { savingThrows: abilitiesToDelete } }
       );
-      
+
       // Delete the abilities
       await Ability.deleteMany({ _id: { $in: abilitiesToDelete } });
     }
-    
-    // Update the system's abilities array
-    systemUpdates.abilities = abilityIds;
+
+    // Update the system's gameplay.abilities array
+    systemUpdates.gameplay.abilities = abilityIds;
   }
 
   // Handle skills update if provided
   if (skills && Array.isArray(skills)) {
     const skillIds = [];
-    
+
     // Get current skills for comparison
     const currentSkills = await Skill.find({ system: existingSystem._id });
     const currentSkillIds = currentSkills.map((skill: any) => skill._id.toString());
-    
+
     // Process each skill in the submitted list
     for (const skillData of skills) {
       // Convert frontend ability ID to MongoDB ObjectId using the mapping
@@ -292,7 +385,7 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
         const mappedId = abilityIdMap.get(skillData.relatedAbility);
         relatedAbilityId = mappedId || skillData.relatedAbility;
       }
-      
+
       if (skillData.id && currentSkillIds.includes(skillData.id.toString())) {
         // Update existing skill
         await Skill.findByIdAndUpdate(skillData.id, {
@@ -312,18 +405,62 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
         skillIds.push(newSkill._id);
       }
     }
-    
+
     // Find skills that were removed
     const newSkillIds = skillIds.map((id: any) => id.toString());
     const skillsToDelete = currentSkillIds.filter((id: string) => !newSkillIds.includes(id));
-    
+
     if (skillsToDelete.length > 0) {
       // Delete the removed skills
       await Skill.deleteMany({ _id: { $in: skillsToDelete } });
     }
-    
-    // Update the system's skills array
-    systemUpdates.skills = skillIds;
+
+    // Update the system's gameplay.skills array
+    systemUpdates.gameplay.skills = skillIds;
+  }
+
+  // Handle languages update if provided
+  if (languages && Array.isArray(languages)) {
+    const languageIds = [];
+
+    // Get current languages for comparison
+    const currentLanguages = await Language.find({ system: existingSystem._id });
+    const currentLanguageIds = currentLanguages.map((language: any) => language._id.toString());
+
+    // Process each language in the submitted list
+    for (let i = 0; i < languages.length; i++) {
+      const languageData = languages[i];
+      if (languageData.id && currentLanguageIds.includes(languageData.id.toString())) {
+        // Update existing language
+        await Language.findByIdAndUpdate(languageData.id, {
+          name: languageData.name?.trim(),
+          description: languageData.description || '',
+          order: languageData.order !== undefined ? languageData.order : i
+        });
+        languageIds.push(languageData.id);
+      } else if (languageData.name && languageData.name.trim()) {
+        // Create new language
+        const newLanguage = await Language.create({
+          name: languageData.name.trim(),
+          description: languageData.description || '',
+          system: existingSystem._id,
+          order: languageData.order !== undefined ? languageData.order : i
+        });
+        languageIds.push(newLanguage._id);
+      }
+    }
+
+    // Find languages that were removed
+    const newLanguageIds = languageIds.map((id: any) => id.toString());
+    const languagesToDelete = currentLanguageIds.filter((id: string) => !newLanguageIds.includes(id));
+
+    if (languagesToDelete.length > 0) {
+      // Delete the removed languages (races hold languages as lore text, not references)
+      await Language.deleteMany({ _id: { $in: languagesToDelete } });
+    }
+
+    // Update the system's gameplay.languages array
+    systemUpdates.gameplay.languages = languageIds;
   }
 
   // Manually set updatedAt timestamp
@@ -339,12 +476,16 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
     }
   ).populate([
     {
-      path: 'abilities',
+      path: 'gameplay.abilities',
       options: { sort: { order: 1 } }
     },
     {
-      path: 'skills',
+      path: 'gameplay.skills',
       select: 'name description relatedAbility'
+    },
+    {
+      path: 'gameplay.languages',
+      options: { sort: { order: 1 } }
     }
   ]);
 
@@ -357,23 +498,17 @@ exports.updateSystem = catchAsync(async (req: any, res: Response, next: NextFunc
 exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { systemSlug } = req.params;
   
-  // Find the system by slug
-  const system = await System.findOne({ slug: systemSlug }).populate('character');
+  // Find the system by slug (only its own fields are needed)
+  const system = await System.findOne({ slug: systemSlug }, null, { skipPopulation: true });
   if (!system) {
     return next(new AppError('No System found with that slug', 404));
   }
-  
-  try {
-    // Cascade delete all related data
-    await cascadeDeleteSystemData(system._id, system.character?._id);
-    
-    // Delete the system itself
-    await System.findByIdAndDelete(system._id);
-    
-  } catch (error) {
-    return next(new AppError('Failed to delete system and related data', 500));
-  }
-  
+
+  // Cascade delete all related data, then the system itself.
+  // Failures reach the global error handler with their real cause.
+  await cascadeDeleteSystemData(system._id, system.character);
+  await System.deleteOne({ _id: system._id });
+
   res.status(204).json({
     status: 'success',
     data: null
@@ -393,7 +528,35 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     return next(new AppError('No System found with that Slug', 404));
   }
 
+  // Organize races into hierarchical structure (parent races with variant children)
+  const parentRaces = system.character.races.filter((race: any) => !race.parentRace);
+  const variantRaces = system.character.races.filter((race: any) => race.parentRace);
+
+  const racesWithVariants = parentRaces.map((parentRace: any) => {
+    const variants = variantRaces
+      .filter((variant: any) => {
+        // Handle both populated objects and string IDs
+        const parentRaceId = variant.parentRace?._id?.toString() || variant.parentRace?.toString();
+        return parentRaceId === parentRace._id.toString();
+      })
+      .map((variant: any) => ({
+        name: variant.name,
+        slug: variant.slug
+      }));
+
+    return {
+      name: parentRace.name,
+      slug: parentRace.slug,
+      children: variants.length > 0 ? variants : undefined
+    };
+  });
+
   const navigation = [
+    {
+      name: 'Introduction',
+      slug: '',
+      children: []
+    },
     {
       name: 'Roles',
       slug: 'roles',
@@ -405,10 +568,17 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     {
       name: 'Races',
       slug: 'races',
-      children: system.character.races.map((race: any) => ({
-        name: race.name,
-        slug: race.slug
-      }))
+      children: racesWithVariants
+    },
+    {
+      name: 'Backgrounds',
+      slug: 'backgrounds',
+      children: []
+    },
+    {
+      name: 'Equipment',
+      slug: 'equipment',
+      children: []
     }
   ];
 

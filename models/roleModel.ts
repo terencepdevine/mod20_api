@@ -1,8 +1,20 @@
-import mongoose, { Schema, Document, Model } from 'mongoose';
-import { RoleType } from '@mod20/types/src/RoleType';
+import mongoose, { Schema, Model, Types } from 'mongoose';
+import { RoleFields } from '@mod20/types';
 const setSlug = require('../utils/setSlug');
 
-const roleSchema = new Schema<RoleType>(
+// Stored shape: shared scalar fields plus ObjectId references.
+// Clients send RoleInput (ids) and receive RoleType (populated).
+interface RoleDocument extends RoleFields {
+  slug: string;
+  system: Types.ObjectId;
+  primaryAbility: Types.ObjectId | null;
+  savingThrows: Types.ObjectId[];
+  skills: Types.ObjectId[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const roleSchema = new Schema<RoleDocument>(
   {
     name: {
       type: String,
@@ -19,18 +31,6 @@ const roleSchema = new Schema<RoleType>(
       trim: true,
       maxlength: [500, 'Introduction text must have less than 500 characters']
     },
-    armorTaxonomies: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'ArmorTaxonomy'
-      }
-    ],
-    weaponTaxonomies: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'WeaponTaxonomy'
-      }
-    ],
     primaryAbility: {
       type: Schema.Types.ObjectId,
       ref: 'Ability',
@@ -64,12 +64,6 @@ const roleSchema = new Schema<RoleType>(
           'hp_dice must be one of the following values: 4, 6, 8, 10, or 12'
       }
     },
-    tools: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'ToolTaxonomy'
-      }
-    ],
     system: {
       type: Schema.Types.ObjectId,
       ref: 'System',
@@ -137,13 +131,36 @@ const roleSchema = new Schema<RoleType>(
 // Add compound unique index for name + system
 roleSchema.index({ name: 1, system: 1 }, { unique: true });
 
-roleSchema.pre('save', setSlug);
+// Virtual populate for features (features are stored in separate collection)
+roleSchema.virtual('features', {
+  ref: 'Feature',
+  localField: '_id',
+  foreignField: 'entity',
+  match: { entityType: 'Role' }
+});
+
+roleSchema.pre('validate', setSlug);
 roleSchema.pre('findOneAndUpdate', setSlug);
 
+// Populated shape must match RoleType in @mod20/types
 roleSchema.pre(/^find/, function(this: any, next: () => void) {
+  if (this.options.skipPopulation) return next();
+
+  this.populate({ path: 'primaryAbility', select: 'name abbr description' })
+    .populate({ path: 'savingThrows', select: 'name abbr description' })
+    .populate({ path: 'skills', select: 'name description relatedAbility' });
+
+  // Only populate features if explicitly requested (prevents timeout when loading systems list)
+  // Features will be populated when directly querying a single role
+  if (this.options.populateFeatures) {
+    this.populate({
+      path: 'features',
+      options: { sort: { level: 1, order: 1 } } // Sort by level, then by order
+    });
+  }
   next();
 });
 
-const Role: Model<RoleType> = mongoose.model<RoleType>('Role', roleSchema);
+const Role: Model<RoleDocument> = mongoose.model<RoleDocument>('Role', roleSchema);
 
 module.exports = Role;

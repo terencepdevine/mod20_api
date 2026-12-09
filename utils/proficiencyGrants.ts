@@ -1,0 +1,101 @@
+import { Types } from 'mongoose';
+import { ProficiencyCategory, ProficiencyGrantInput, SystemListKind } from '@mod20/types';
+
+const Skill = require('../models/skillModel');
+const SystemListItem = require('../models/systemListItemModel');
+const AppError = require('./appError');
+
+// The system list each non-skill category picks from
+const PROFICIENCY_LIST_KINDS: Record<Exclude<ProficiencyCategory, 'skill'>, SystemListKind> = {
+  weapon: 'weapon-proficiencies',
+  armor: 'armor-proficiencies',
+  tool: 'tool-proficiencies'
+};
+
+const CATEGORY_NAMES: Record<ProficiencyCategory, string> = {
+  skill: 'skills',
+  weapon: 'weapon proficiencies',
+  armor: 'armor proficiencies',
+  tool: 'tool proficiencies'
+};
+
+const isCategory = (value: unknown): value is ProficiencyCategory =>
+  typeof value === 'string' && value in CATEGORY_NAMES;
+
+/**
+ * The named options of a category in a system, among the given ids
+ */
+const findOptions = (
+  category: ProficiencyCategory,
+  systemId: Types.ObjectId,
+  ids: string[]
+): Promise<Array<{ _id: Types.ObjectId; name: string }>> =>
+  category === 'skill'
+    ? Skill.find({ _id: { $in: ids }, system: systemId }, 'name', { skipPopulation: true })
+    : SystemListItem.find({ _id: { $in: ids }, system: systemId, kind: PROFICIENCY_LIST_KINDS[category] }, 'name');
+
+/**
+ * Validates a list of ProficiencyGrantInput and returns it ready to store.
+ * Options are distinct skills or list items of the system, for the grant's
+ * category. A fixed grant has at least one option. A choice has a whole count
+ * of at least 1, and with options, fewer than their number (picking all of
+ * them is a fixed grant). An item is granted outright by at most one fixed
+ * grant. position prefixes messages, e.g. "Trait 2".
+ */
+export const parseProficiencyGrants = async (
+  raw: unknown,
+  systemId: Types.ObjectId,
+  position: string
+): Promise<ProficiencyGrantInput[]> => {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new AppError(`${position}: proficiencies must be a list`, 400);
+
+  const fixedIds = new Set<string>();
+  const grants: ProficiencyGrantInput[] = [];
+
+  for (const [index, entry] of raw.entries()) {
+    const { category, type, count, options } = (entry ?? {}) as Record<string, unknown>;
+    const label = `${position}, proficiency ${index + 1}`;
+
+    if (!isCategory(category)) {
+      throw new AppError(`${label}: category must be skill, weapon, armor or tool`, 400);
+    }
+    const ids = Array.isArray(options) ? options : null;
+    if (
+      ids === null ||
+      !ids.every((id) => typeof id === 'string' && Types.ObjectId.isValid(id)) ||
+      new Set(ids).size !== ids.length
+    ) {
+      throw new AppError(`${label}: options must be a list of distinct ids`, 400);
+    }
+    const found = await findOptions(category, systemId, ids as string[]);
+    if (found.length !== ids.length) {
+      throw new AppError(`${label}: options must be this system's ${CATEGORY_NAMES[category]}`, 400);
+    }
+
+    if (type === 'fixed') {
+      if (!ids.length) throw new AppError(`${label}: a fixed grant needs at least one option`, 400);
+      const repeated = found.filter((option) => fixedIds.has(option._id.toString()));
+      if (repeated.length) {
+        throw new AppError(`${label}: ${repeated.map((option) => `"${option.name}"`).join(', ')} is already granted`, 400);
+      }
+      found.forEach((option) => fixedIds.add(option._id.toString()));
+      grants.push({ category, type, options: ids as string[] });
+    } else if (type === 'choice') {
+      if (!Number.isInteger(count) || (count as number) < 1) {
+        throw new AppError(`${label}: a choice needs a whole count of at least 1`, 400);
+      }
+      if (ids.length && (count as number) >= ids.length) {
+        throw new AppError(
+          `${label}: choose fewer than the ${ids.length} options (to grant them all, make it a fixed grant)`,
+          400
+        );
+      }
+      grants.push({ category, type, count: count as number, options: ids as string[] });
+    } else {
+      throw new AppError(`${label}: type must be 'fixed' or 'choice'`, 400);
+    }
+  }
+
+  return grants;
+};

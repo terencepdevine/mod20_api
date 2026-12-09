@@ -1,9 +1,9 @@
-import mongoose, { Schema } from 'mongoose';
+import mongoose, { Schema, Types } from 'mongoose';
 
 interface PdfDocument {
   filename: string;
   originalName: string;
-  system: string;
+  system: Types.ObjectId;
   fileSize: number;
   uploadedAt: Date;
   uploadedBy?: string;
@@ -22,7 +22,8 @@ const pdfSchema = new Schema<PdfDocument>(
       required: [true, 'A PDF must have an original name']
     },
     system: {
-      type: String,
+      type: Schema.Types.ObjectId,
+      ref: 'System',
       required: [true, 'A PDF must belong to a system'],
       index: true
     },

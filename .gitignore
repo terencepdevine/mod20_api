@@ -22,3 +22,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Environment / secrets
+.env
+config.env
+
+# User uploads (keep the folders so multer has somewhere to write)
+public/img/**
+public/pdf/**
+!public/img/*/
+!public/pdf/*/
+!public/**/.gitkeep
