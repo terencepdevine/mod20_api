@@ -43,6 +43,12 @@ const systemGameplaySchema = new Schema({
   }
 }, { _id: false });
 
+// What a system calls one kind of entity (SystemEntityLabel)
+const entityLabelSchema = new Schema({
+  singular: { type: String, trim: true, maxlength: [30, 'A label must have 30 characters or fewer'] },
+  plural: { type: String, trim: true, maxlength: [30, 'A label must have 30 characters or fewer'] }
+}, { _id: false });
+
 // SystemGuide subdocument schema (placeholder for future content)
 const systemGuideSchema = new Schema({
   // TODO: Add GM-facing content fields
@@ -68,6 +74,14 @@ const systemSchema = new Schema<SystemDocument>(
     backgroundImageId: {
       type: String,
       required: false
+    },
+    // Display names (SystemLabels). Only labels the system sets are stored;
+    // the client falls back to its defaults. Normalised by parseSystemLabels.
+    labels: {
+      type: new Schema(
+        { race: { type: entityLabelSchema } },
+        { _id: false }
+      )
     },
 
     // Required nested sections

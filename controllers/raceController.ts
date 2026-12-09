@@ -11,6 +11,8 @@ import {
 import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { assertSystemListItem, assertSystemListItems, findSystemListItemId } from '../utils/systemListRefs';
 import { parseProficiencyGrants } from '../utils/proficiencyGrants';
+import { hasRichText } from '../utils/richText';
+import { findMovementProblem } from '../utils/raceMovement';
 
 // New races are Humanoid unless the request says otherwise
 const DEFAULT_CREATURE_TYPE_SLUG = 'humanoid';
@@ -28,6 +30,109 @@ const catchAsync = require('../utils/catchAsync');
 const TRAIT_RECHARGES: readonly TraitRecharge[] = ['shortRest', 'longRest'];
 
 /**
+ * The highest character level in a system. The system exists (findSystemId
+ * resolved it), and maxLevel has a schema default.
+ */
+const findMaxLevel = async (systemId: Types.ObjectId): Promise<number> => {
+  const system = await System.findById(systemId, 'gameplay.maxLevel', { skipPopulation: true });
+  return system.gameplay.maxLevel;
+};
+
+const MAX_LINEAGES = 5;
+const MAX_LINEAGE_OPTIONS = 12;
+
+// Trimmed text, or a 400 unless it's text of 1 to max characters
+const requireText = (value: unknown, max: number, message: string): string => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > max) throw new AppError(`${message} (1 to ${max} characters)`, 400);
+  return text;
+};
+
+// Trimmed optional text (undefined when empty), or a 400 when too long or not text
+const optionalText = (value: unknown, max: number, label: string): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new AppError(`${label} must be text`, 400);
+  const text = value.trim();
+  if (text.length > max) throw new AppError(`${label} must have ${max} characters or fewer`, 400);
+  return text || undefined;
+};
+
+// A subdocument id sent to keep an existing entry, as _id
+const keepId = (id: unknown, label: string): { _id?: string } => {
+  if (id === undefined || id === null || id === '') return {};
+  if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) throw new AppError(`${label} has an invalid id`, 400);
+  return { _id: id };
+};
+
+/**
+ * Validates lineage choices (RaceLineageInput) and returns them ready to store.
+ * A race has at most 5 lineages with distinct names. Each lineage has 2 to 12
+ * options with distinct names; each option's levels are distinct whole levels
+ * from 1 to the system's max level, sorted, each with text.
+ */
+const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
+  if (!Array.isArray(raw)) throw new AppError('lineages must be a list', 400);
+  if (raw.length > MAX_LINEAGES) throw new AppError(`A race can have at most ${MAX_LINEAGES} lineages`, 400);
+  const maxLevel = await findMaxLevel(systemId);
+
+  const distinct = (names: string[], message: string) => {
+    if (new Set(names.map((name) => name.toLowerCase())).size !== names.length) {
+      throw new AppError(message, 400);
+    }
+  };
+
+  const lineages = raw.map((entry: unknown, lineageIndex: number) => {
+    const { id, name, description, options } = (entry ?? {}) as Record<string, unknown>;
+    const lineageLabel = `Lineage ${lineageIndex + 1}`;
+    const lineageName = requireText(name, 80, `${lineageLabel} needs a name`);
+
+    if (!Array.isArray(options) || options.length < 2 || options.length > MAX_LINEAGE_OPTIONS) {
+      throw new AppError(`"${lineageName}" needs 2 to ${MAX_LINEAGE_OPTIONS} options to choose from`, 400);
+    }
+    const parsedOptions = options.map((option: unknown, optionIndex: number) => {
+      const fields = (option ?? {}) as Record<string, unknown>;
+      const optionLabel = `"${lineageName}" option ${optionIndex + 1}`;
+      const optionName = requireText(fields.name, 80, `${optionLabel} needs a name`);
+      if (!Array.isArray(fields.levels)) throw new AppError(`${optionLabel}: levels must be a list`, 400);
+
+      const levels = fields.levels
+        .map((entry: unknown) => {
+          const { level, text } = (entry ?? {}) as Record<string, unknown>;
+          if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+            throw new AppError(`"${optionName}": each level must be a whole number from 1 to ${maxLevel}`, 400);
+          }
+          return { level: level as number, text: requireText(text, 1000, `"${optionName}" level ${level} needs text`) };
+        })
+        .sort((a, b) => a.level - b.level);
+      if (new Set(levels.map((entry) => entry.level)).size !== levels.length) {
+        throw new AppError(`"${optionName}": each level can appear only once`, 400);
+      }
+
+      const optionDescription = optionalText(fields.description, 500, `"${optionName}" description`);
+      return {
+        ...keepId(fields.id, optionLabel),
+        name: optionName,
+        ...(optionDescription && { description: optionDescription }),
+        levels
+      };
+    });
+    distinct(parsedOptions.map((option) => option.name), `"${lineageName}" has two options with the same name`);
+
+    // Rich text; an empty editor means no description
+    const lineageDescription = optionalText(description, 20000, `"${lineageName}" description`);
+    return {
+      ...keepId(id, lineageLabel),
+      name: lineageName,
+      ...(hasRichText(lineageDescription) && { description: lineageDescription }),
+      options: parsedOptions
+    };
+  });
+  distinct(lineages.map((lineage) => lineage.name), 'Two lineages have the same name');
+
+  return lineages;
+};
+
+/**
  * Validates RaceTraitInput links and returns them ready to store: each trait
  * belongs to the race's system and appears once, level is a whole number from
  * 1 to the system's max level, and uses is a valid amount and recharge.
@@ -38,9 +143,7 @@ const parseRaceTraits = async (
 ): Promise<RaceTraitInput[]> => {
   if (!Array.isArray(raw)) throw new AppError('traits must be a list', 400);
 
-  const system = await System.findById(systemId, 'gameplay.maxLevel', { skipPopulation: true });
-  // The system exists (findSystemId resolved it); maxLevel has a schema default
-  const maxLevel: number = system.gameplay.maxLevel;
+  const maxLevel = await findMaxLevel(systemId);
 
   const links = raw.map((link: unknown, index: number) => {
     const { trait, level, uses } = (link ?? {}) as Partial<RaceTraitInput>;
@@ -165,6 +268,56 @@ const parseRaceLore = (raw: unknown): RaceLoreSectionInput[] => {
   return sections
     .sort((a, b) => a.order - b.order)
     .map(({ id, ...section }, order) => ({ ...section, order, ...(id && { _id: id }) }));
+};
+
+/**
+ * Validates movement entries (RaceMovementInput) and returns them sorted by
+ * order and renumbered from 0. Types come from the system's movement-types
+ * list; each entry has a whole speed of 0 or more, or is equal to another
+ * entry's speed (see findMovementProblem).
+ */
+const parseRaceMovement = async (raw: unknown, systemId: Types.ObjectId) => {
+  if (!Array.isArray(raw)) throw new AppError('movement must be a list', 400);
+
+  const entries = raw.map((entry: unknown, index: number) => {
+    const { id, movementType, speed, equalTo, note, order } = (entry ?? {}) as Record<string, unknown>;
+    const position = `Movement ${index + 1}`;
+    if (typeof movementType !== 'string' || !Types.ObjectId.isValid(movementType)) {
+      throw new AppError(`${position} needs a movement type`, 400);
+    }
+    if (speed != null && (!Number.isInteger(speed) || (speed as number) < 0)) {
+      throw new AppError(`${position}: speed must be a whole number of feet, 0 or more`, 400);
+    }
+    const target = equalTo == null || equalTo === '' ? undefined : equalTo;
+    if (target !== undefined && (typeof target !== 'string' || !Types.ObjectId.isValid(target))) {
+      throw new AppError(`${position}: "equal to" must be another movement type`, 400);
+    }
+    if (typeof order !== 'number' || !Number.isFinite(order)) {
+      throw new AppError(`${position} needs a numeric order`, 400);
+    }
+    const trimmedNote = parseNote(note, position);
+    return {
+      ...keepId(id, position),
+      movementType,
+      ...(speed != null && { speed: speed as number }),
+      ...(target && { equalTo: target as string }),
+      ...(trimmedNote && { note: trimmedNote }),
+      order
+    };
+  });
+
+  const typeIds = entries.map((entry) => entry.movementType);
+  await assertSystemListItems(systemId, 'movement-types', typeIds, 'Movement types');
+
+  // Names for messages, including types only named by equalTo
+  const referencedIds = [...typeIds, ...entries.map((entry) => entry.equalTo).filter(Boolean)];
+  const names = await SystemListItem.find({ _id: { $in: referencedIds }, system: systemId }, 'name');
+  const nameOf = (id: string) =>
+    names.find((item: { _id: Types.ObjectId; name: string }) => item._id.equals(id))?.name ?? 'A movement';
+  const problem = findMovementProblem(entries, nameOf);
+  if (problem) throw new AppError(problem, 400);
+
+  return entries.sort((a, b) => a.order - b.order).map((entry, order) => ({ ...entry, order }));
 };
 
 interface StoredRace {
@@ -432,6 +585,14 @@ exports.createRace = catchAsync(
     await applyRaceDefenses(req.body, systemId, null);
     // Lore sections, in order
     if (req.body.lore !== undefined) req.body.lore = parseRaceLore(req.body.lore);
+    // Movements, with types from the system's list
+    if (req.body.movement !== undefined) {
+      req.body.movement = await parseRaceMovement(req.body.movement, systemId);
+    }
+    // In-page lineage choices
+    if (req.body.lineages !== undefined) {
+      req.body.lineages = await parseRaceLineages(req.body.lineages, systemId);
+    }
 
     // Subrace rules (parent, hidden parent traits)
     const parent = await applyRaceHierarchy(req.body, systemId, null);
@@ -534,6 +695,14 @@ exports.updateRace = catchAsync(
     await applyRaceDefenses(req.body, systemId, current);
     // Lore sections, in order; sections sent with an id keep it
     if (req.body.lore !== undefined) req.body.lore = parseRaceLore(req.body.lore);
+    // Movements, with types from the system's list; entries sent with an id keep it
+    if (req.body.movement !== undefined) {
+      req.body.movement = await parseRaceMovement(req.body.movement, systemId);
+    }
+    // In-page lineage choices; lineages and options sent with an id keep it
+    if (req.body.lineages !== undefined) {
+      req.body.lineages = await parseRaceLineages(req.body.lineages, systemId);
+    }
 
     // Subrace rules. An update that leaves parentRace out keeps the existing parent.
     await applyRaceHierarchy(req.body, systemId, current);

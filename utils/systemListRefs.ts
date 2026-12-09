@@ -25,7 +25,7 @@ const RACE_TRAIT_PROFICIENCIES: ItemReference = {
 export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
   'creature-types': [{ modelName: 'Race', path: 'creatureType', usedBy: 'races' }],
   sizes: [{ modelName: 'Race', path: 'size.options', usedBy: 'races' }],
-  'movement-types': [],
+  'movement-types': [{ modelName: 'Race', path: 'movement.movementType', usedBy: 'races' }],
   'sense-types': [{ modelName: 'Race', path: 'senses.sense', usedBy: 'races' }],
   'damage-types': [
     { modelName: 'Race', path: 'resistances.damageType', usedBy: 'race resistances' },

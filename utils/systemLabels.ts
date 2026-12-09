@@ -1,0 +1,44 @@
+import { SystemEntityLabel, SystemLabels } from '@mod20/types';
+
+const AppError = require('./appError');
+
+const LABEL_MAX_LENGTH = 30;
+
+// Entities a system can rename. Role can be added here later.
+const LABELLED_ENTITIES = ['race'] as const;
+
+/**
+ * Validates SystemLabels from a request and returns only the labels that are
+ * set (trimmed, non-empty), or null when none are, so defaults are never
+ * stored. Throws a 400 for anything that isn't short text.
+ */
+export const parseSystemLabels = (raw: unknown): SystemLabels | null => {
+  if (raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AppError('labels must be an object', 400);
+  }
+
+  const labels: SystemLabels = {};
+  for (const entity of LABELLED_ENTITIES) {
+    const value = (raw as Record<string, unknown>)[entity];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      throw new AppError(`labels.${entity} must be an object`, 400);
+    }
+
+    const label: SystemEntityLabel = {};
+    for (const form of ['singular', 'plural'] as const) {
+      const text = (value as Record<string, unknown>)[form];
+      if (text === undefined || text === null) continue;
+      if (typeof text !== 'string') throw new AppError(`labels.${entity}.${form} must be text`, 400);
+      const trimmed = text.trim();
+      if (trimmed.length > LABEL_MAX_LENGTH) {
+        throw new AppError(`labels.${entity}.${form} must have ${LABEL_MAX_LENGTH} characters or fewer`, 400);
+      }
+      if (trimmed) label[form] = trimmed;
+    }
+    if (Object.keys(label).length) labels[entity] = label;
+  }
+
+  return Object.keys(labels).length ? labels : null;
+};

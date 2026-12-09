@@ -2,9 +2,10 @@ import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
 import { SystemListItemInput, SystemListKind } from '@mod20/types';
 import { findSystemId } from '../utils/systemScope';
-import { isSystemListKind } from '../utils/systemListKinds';
+import { isSystemListKind, SYSTEM_LIST_KINDS_WITH_DEFAULT } from '../utils/systemListKinds';
 import { toSlug } from '../utils/slug';
 import { findListItemsInUse } from '../utils/systemListRefs';
+import { hasRichText } from '../utils/richText';
 
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('../utils/appError');
@@ -17,6 +18,7 @@ interface ParsedItem {
   name: string;
   slug: string;
   description?: string;
+  isDefault: boolean;
   order: number;
 }
 
@@ -31,8 +33,9 @@ const findListItems = (systemId: Types.ObjectId, kind: SystemListKind) =>
 
 /**
  * Validates a SystemListInput body. Order comes from each item's position.
+ * Kinds with a default allow isDefault on at most one item.
  */
-const parseItems = (body: unknown): ParsedItem[] => {
+const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const items = (body as { items?: unknown })?.items;
   if (!Array.isArray(items)) {
     throw new AppError('Expected a body of { items: [...] }', 400);
@@ -40,10 +43,21 @@ const parseItems = (body: unknown): ParsedItem[] => {
 
   const namesBySlug = new Map<string, string>();
   const ids = new Set<string>();
+  const allowsDefault = SYSTEM_LIST_KINDS_WITH_DEFAULT.includes(kind);
+  let defaultName: string | null = null;
 
   return items.map((raw: unknown, order: number) => {
-    const { id, name, description } = (raw ?? {}) as Partial<SystemListItemInput>;
+    const { id, name, description, isDefault } = (raw ?? {}) as Partial<SystemListItemInput>;
     const position = `Item ${order + 1}`;
+
+    if (isDefault !== undefined && typeof isDefault !== 'boolean') {
+      throw new AppError(`${position}: isDefault must be true or false`, 400);
+    }
+    if (isDefault) {
+      if (!allowsDefault) throw new AppError(`The ${kind} list has no default item`, 400);
+      if (defaultName) throw new AppError(`Only one item can be the default ("${defaultName}" already is)`, 400);
+      defaultName = typeof name === 'string' ? name.trim() : position;
+    }
 
     if (typeof name !== 'string' || !name.trim()) {
       throw new AppError(`${position} needs a name`, 400);
@@ -76,13 +90,14 @@ const parseItems = (body: unknown): ParsedItem[] => {
     }
 
     // Descriptions are rich text; an empty editor ("<p></p>") means none
-    const hasDescription = !!description?.replace(/<[^>]*>|&nbsp;/g, '').trim();
+    const hasDescription = hasRichText(description);
 
     return {
       id,
       name: trimmedName,
       slug,
       description: hasDescription ? description!.trim() : undefined,
+      isDefault: isDefault === true,
       order
     };
   });
@@ -131,21 +146,29 @@ const replaceList = async (
     );
   }
 
+  // Optional fields are stored only when set: a description with text, and
+  // isDefault only as true
   for (const item of items) {
-    const { id, description, ...fields } = item;
+    const { id, description, isDefault, ...fields } = item;
+    const optional = {
+      ...(description && { description }),
+      ...(isDefault && { isDefault })
+    };
+    const unset = {
+      ...(!description && { description: '' }),
+      ...(!isDefault && { isDefault: '' })
+    };
     if (id) {
       await SystemListItem.updateOne(
         { _id: id },
-        description
-          ? { $set: { ...fields, description } }
-          : { $set: fields, $unset: { description: '' } },
+        {
+          $set: { ...fields, ...optional },
+          ...(Object.keys(unset).length && { $unset: unset })
+        },
         { session, runValidators: true }
       );
     } else {
-      await SystemListItem.create(
-        [{ ...fields, description, kind, system: systemId }],
-        { session }
-      );
+      await SystemListItem.create([{ ...fields, ...optional, kind, system: systemId }], { session });
     }
   }
 };
@@ -168,7 +191,7 @@ exports.saveSystemList = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const kind = getKind(req);
     const systemId = await findSystemId(req);
-    const items = parseItems(req.body);
+    const items = parseItems(kind, req.body);
 
     const session = await mongoose.startSession();
     try {

@@ -12,6 +12,7 @@ export interface SystemListItemDocument {
   description?: string;
   kind: SystemListKind;
   system: Types.ObjectId;
+  isDefault?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +51,11 @@ const systemListItemSchema = new Schema<SystemListItemDocument>(
       type: Schema.Types.ObjectId,
       ref: 'System',
       required: true
+    },
+    // The list's default item (only stored as true, on at most one item, for
+    // kinds in SYSTEM_LIST_KINDS_WITH_DEFAULT; checked by the list controller)
+    isDefault: {
+      type: Boolean
     }
   },
   {

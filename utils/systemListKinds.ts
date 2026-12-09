@@ -3,7 +3,14 @@ import { SystemListKind } from '@mod20/types';
 interface SystemListDefault {
   name: string;
   description?: string;
+  isDefault?: boolean; // Only in kinds listed in SYSTEM_LIST_KINDS_WITH_DEFAULT
 }
+
+/**
+ * Kinds whose list can mark one item as the default. Movement types: the
+ * default is shown simply as "Speed" (Walk in 5e).
+ */
+export const SYSTEM_LIST_KINDS_WITH_DEFAULT: readonly SystemListKind[] = ['movement-types'];
 
 /**
  * 5e defaults every new system is seeded with. Keyed by every SystemListKind,
@@ -35,7 +42,7 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     { name: 'Gargantuan', description: '<p>Occupies a 20 by 20 foot space or larger.</p>' }
   ],
   'movement-types': [
-    { name: 'Walk' },
+    { name: 'Walk', isDefault: true },
     { name: 'Burrow' },
     { name: 'Climb' },
     { name: 'Fly' },

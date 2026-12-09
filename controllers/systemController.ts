@@ -17,6 +17,7 @@ const SystemListItem = require('../models/systemListItemModel');
 import { seedSystemLists } from '../utils/seedSystemLists';
 import { deleteSystemMedia } from '../utils/mediaFiles';
 import { findItemsInUse, SKILL_REFERENCES } from '../utils/systemListRefs';
+import { parseSystemLabels } from '../utils/systemLabels';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 const factory = require('./handlerFactory');
@@ -156,6 +157,13 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   const abilities = gameplay?.abilities;
   const skills = gameplay?.skills;
   const languages = gameplay?.languages;
+
+  // Display names: only labels that are set are stored
+  if (systemData.labels !== undefined) {
+    const labels = parseSystemLabels(systemData.labels);
+    if (labels) systemData.labels = labels;
+    else delete systemData.labels;
+  }
 
   // Ensure nested sections exist with defaults
   if (!systemData.introduction) systemData.introduction = {};
@@ -461,6 +469,17 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
 
     // Update the system's gameplay.languages array
     systemUpdates.gameplay.languages = languageIds;
+  }
+
+  // Display names replace the stored ones; none set removes them
+  if (systemUpdates.labels !== undefined) {
+    const labels = parseSystemLabels(systemUpdates.labels);
+    if (labels) {
+      systemUpdates.labels = labels;
+    } else {
+      delete systemUpdates.labels;
+      systemUpdates.$unset = { labels: '' };
+    }
   }
 
   // Manually set updatedAt timestamp

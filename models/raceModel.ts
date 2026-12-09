@@ -1,8 +1,43 @@
 import mongoose, { Schema, Types } from 'mongoose';
-import { ProficiencyGrant, RaceFields, RaceSenseLink, RaceTraitLink, TraitUsesAmount } from '@mod20/types';
+import { ProficiencyGrant, RaceFields, RaceLineageLevel, RaceSenseLink, RaceTraitLink, TraitUsesAmount } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
+import { findMovementProblem } from '../utils/raceMovement';
 
 const setSlug = require('../utils/setSlug');
+
+// One way the race moves (RaceMovementType in @mod20/types). Keeps its _id,
+// sent as `id`. The race controller checks the types come from the system.
+const raceMovementSchema = new Schema(
+  {
+    movementType: {
+      type: Schema.Types.ObjectId,
+      ref: 'SystemListItem',
+      required: [true, 'A movement needs a movement type']
+    },
+    speed: {
+      type: Number,
+      min: [0, 'A speed must be 0 feet or more'],
+      validate: { validator: Number.isInteger, message: 'A speed must be a whole number of feet' }
+    },
+    // Movement type id of another entry with a speed
+    equalTo: {
+      type: Schema.Types.ObjectId
+    },
+    note: {
+      type: String,
+      trim: true,
+      maxlength: [200, 'A movement note must have 200 characters or fewer']
+    },
+    order: {
+      type: Number,
+      required: true
+    }
+  },
+  {
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+  }
+);
 
 // A sense on this race: the shared sense plus this race's range and note
 // (RaceSenseLink in @mod20/types)
@@ -131,6 +166,38 @@ const raceLoreSectionSchema = new Schema(
   }
 );
 
+// In-page lineage choices (RaceLineageType in @mod20/types). Lineages and
+// options keep their _id, sent as `id`, so a character can record its pick.
+// The race controller checks names, option counts and levels.
+const virtualIds = { toJSON: { virtuals: true }, toObject: { virtuals: true } };
+const raceLineageOptionSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 80 },
+    description: { type: String, trim: true, maxlength: 500 },
+    levels: {
+      type: [
+        new Schema(
+          {
+            level: { type: Number, required: true, min: 1 },
+            text: { type: String, required: true, trim: true, maxlength: 1000 }
+          },
+          { _id: false }
+        )
+      ],
+      default: []
+    }
+  },
+  virtualIds
+);
+const raceLineageSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 80 },
+    description: { type: String, trim: true },
+    options: { type: [raceLineageOptionSchema], default: [] }
+  },
+  virtualIds
+);
+
 // Stored shape: shared scalar fields plus ObjectId references.
 // Clients send RaceInput (ids) and receive RaceType (populated).
 interface RaceDocument extends RaceFields {
@@ -142,6 +209,15 @@ interface RaceDocument extends RaceFields {
     RaceTraitLink & { trait: Types.ObjectId; proficiencies: ProficiencyGrant<Types.ObjectId>[] }
   >;
   senses: Array<RaceSenseLink & { sense: Types.ObjectId }>; // SystemListItems of kind 'sense-types'
+  // SystemListItems of kind 'movement-types'
+  movement: Array<{
+    _id: Types.ObjectId;
+    movementType: Types.ObjectId;
+    speed?: number;
+    equalTo?: Types.ObjectId;
+    note?: string;
+    order: number;
+  }>;
   // SystemListItems of kind 'damage-types'
   resistances: Array<{ damageType: Types.ObjectId; note?: string }>;
   immunities: Array<{ damageType: Types.ObjectId; note?: string }>;
@@ -150,6 +226,12 @@ interface RaceDocument extends RaceFields {
   conditionAdvantages: Array<{ condition: Types.ObjectId; note?: string }>;
   conditionImmunities: Array<{ condition: Types.ObjectId; note?: string }>;
   lore: Array<{ _id: Types.ObjectId; title: string; body: string; order: number }>;
+  lineages: Array<{
+    _id: Types.ObjectId;
+    name: string;
+    description?: string;
+    options: Array<{ _id: Types.ObjectId; name: string; description?: string; levels: RaceLineageLevel[] }>;
+  }>;
   // Retired from races; kept (hidden) until it moves to a Background entity
   abilityScoreBonuses: Array<{ ability: Types.ObjectId; bonus: number }>;
   // Subraces (one level deep; checked by the race controller)
@@ -197,6 +279,11 @@ const raceSchema = new Schema<RaceDocument>(
         message: `A race can have at most ${MAX_LORE_SECTIONS} lore sections`
       }
     },
+    // In-page lineage choices in display order (checked by the race controller)
+    lineages: {
+      type: [raceLineageSchema],
+      default: []
+    },
     // Choices from the system's sizes list (checked by the race controller)
     size: {
       options: {
@@ -208,20 +295,17 @@ const raceSchema = new Schema<RaceDocument>(
         trim: true
       }
     },
-    speedWalking: {
-      type: Number
-    },
-    speedClimbing: {
-      type: Number
-    },
-    speedFlying: {
-      type: Number
-    },
-    speedSwimming: {
-      type: Number
-    },
-    speedBurrowing: {
-      type: Number
+    // Movements in order, with types from the system's movement-types list
+    movement: {
+      type: [raceMovementSchema],
+      default: [],
+      validate: {
+        validator: (entries: Array<{ movementType: unknown; speed?: number; equalTo?: unknown }>) => {
+          const problem = findMovementProblem(entries);
+          if (problem) throw new Error(problem);
+          return true;
+        }
+      }
     },
     images: {
       type: [
@@ -365,6 +449,9 @@ raceSchema.pre(/^find/, function(this: any, next: () => void) {
     options: { sort: { order: 1 } }
   }).populate({
     path: 'senses.sense',
+    select: '-__v'
+  }).populate({
+    path: 'movement.movementType',
     select: '-__v'
   }).populate({
     path: [
