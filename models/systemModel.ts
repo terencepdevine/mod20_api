@@ -62,10 +62,6 @@ const systemSchema = new Schema<SystemDocument>(
     slug: {
       type: String
     },
-    isNew: {
-      type: Boolean,
-      default: true
-    },
     backgroundImageId: {
       type: String,
       required: false
@@ -119,7 +115,8 @@ const systemSchema = new Schema<SystemDocument>(
 systemSchema.pre('validate', setSlug);
 systemSchema.pre('findOneAndUpdate', setSlug);
 
-systemSchema.pre('save', async function(this: SystemType, next: () => void) {
+// A new system gets its SystemCharacter (isNew is Mongoose's flag for an unsaved document)
+systemSchema.pre('save', async function(this: mongoose.HydratedDocument<SystemDocument>, next: () => void) {
   if (this.isNew && !this.character) {
     try {
       const SystemCharacter = mongoose.model('SystemCharacter');

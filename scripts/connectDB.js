@@ -13,6 +13,8 @@ async function connectDB() {
   }
 
   const DB = process.env.DATABASE.replace('<PASSWORD>', process.env.DATABASE_PASSWORD);
+  // Same query behavior as the server (server.ts)
+  mongoose.set('strictQuery', true);
   await mongoose.connect(DB);
   console.log('Connected to MongoDB');
 
