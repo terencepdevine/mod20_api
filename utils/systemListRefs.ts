@@ -34,7 +34,8 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
   ],
   conditions: [
     { modelName: 'Race', path: 'conditionAdvantages.condition', usedBy: 'race condition advantages' },
-    { modelName: 'Race', path: 'conditionImmunities.condition', usedBy: 'race condition immunities' }
+    { modelName: 'Race', path: 'conditionImmunities.condition', usedBy: 'race condition immunities' },
+    { modelName: 'Track', path: 'thresholds.conditions', usedBy: 'track thresholds' }
   ],
   'weapon-proficiencies': [RACE_TRAIT_PROFICIENCIES],
   'armor-proficiencies': [RACE_TRAIT_PROFICIENCIES],
@@ -42,12 +43,24 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
 };
 
 /**
- * Every field that stores a Skill id. Saving a system refuses to remove
- * skills still referenced here.
+ * Every field that stores a Skill id. Saving a system's skills refuses to
+ * remove skills still referenced here.
  */
 export const SKILL_REFERENCES: ItemReference[] = [
   RACE_TRAIT_PROFICIENCIES,
   { modelName: 'Role', path: 'skills', usedBy: 'roles' }
+];
+
+/**
+ * Every field that stores an Ability id. Saving a system's abilities refuses
+ * to remove abilities still referenced here.
+ */
+export const ABILITY_REFERENCES: ItemReference[] = [
+  { modelName: 'Role', path: 'primaryAbility', usedBy: 'roles (primary ability)' },
+  { modelName: 'Role', path: 'savingThrows', usedBy: 'roles (saving throws)' },
+  { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
+  // Retired from races but kept for future Backgrounds (not shown in the UI)
+  { modelName: 'Race', path: 'abilityScoreBonuses.ability', usedBy: 'races (stored ability score bonuses)' }
 ];
 
 /**

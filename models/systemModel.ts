@@ -1,6 +1,5 @@
 import mongoose, { Schema } from 'mongoose';
 import { SystemType } from '@mod20/types/src/SystemType';
-import { mentalSystemSchema } from './schemas';
 const setSlug = require('../utils/setSlug');
 
 // Mongoose document type extends SystemType but with Date instead of string for timestamps
@@ -36,11 +35,7 @@ const systemGameplaySchema = new Schema({
   languages: [{
     type: Schema.Types.ObjectId,
     ref: 'Language'
-  }],
-  mentalSystem: {
-    type: mentalSystemSchema,
-    default: () => ({ enabled: false })
-  }
+  }]
 }, { _id: false });
 
 // What a system calls one kind of entity (SystemEntityLabel)
@@ -96,7 +91,7 @@ const systemSchema = new Schema<SystemDocument>(
     },
     gameplay: {
       type: systemGameplaySchema,
-      default: () => ({ mentalSystem: { enabled: false } })
+      default: () => ({})
     },
     guide: {
       type: systemGuideSchema,
@@ -147,11 +142,12 @@ systemSchema.pre(/^find/, function(this: any, next: () => void) {
     select: '-__v'
   }).populate({
     path: 'gameplay.abilities',
-    select: 'name description abbr order',
+    select: 'name description abbr system order',
     options: { sort: { order: 1 } }
   }).populate({
     path: 'gameplay.skills',
-    select: 'name description'
+    select: 'name description relatedAbility system order',
+    options: { sort: { order: 1 } }
   }).populate({
     path: 'gameplay.languages',
     select: 'name description order',
