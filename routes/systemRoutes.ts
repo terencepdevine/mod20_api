@@ -6,6 +6,9 @@ const raceRouter = require('./raceRoutes');
 const systemListRouter = require('./systemListRoutes');
 const traitRouter = require('./traitRoutes');
 const languageRouter = require('./languageRoutes');
+const abilityRouter = require('./abilityRoutes');
+const skillRouter = require('./skillRoutes');
+const trackRouter = require('./trackRoutes');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
@@ -35,5 +38,8 @@ router.use('/:systemSlug/races', raceRouter);
 router.use('/:systemSlug/lists', systemListRouter);
 router.use('/:systemSlug/traits', traitRouter);
 router.use('/:systemSlug/languages', languageRouter);
+router.use('/:systemSlug/abilities', abilityRouter);
+router.use('/:systemSlug/skills', skillRouter);
+router.use('/:systemSlug/tracks', trackRouter);
 
 module.exports = router;

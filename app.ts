@@ -15,8 +15,6 @@ const AppError = require('./utils/appError');
 const globalErrorHandler = require('./controllers/errorController');
 
 const systemRouter = require('./routes/systemRoutes');
-const abilityRouter = require('./routes/abilityRoutes');
-const skillRouter = require('./routes/skillRoutes');
 const userRouter = require('./routes/userRoutes');
 const imageRouter = require('./routes/imageRoutes');
 const pdfRouter = require('./routes/pdfRoutes');
@@ -125,8 +123,6 @@ app.use(express.static(publicDir));
 
 // Routes
 app.use('/api/v1/systems', systemRouter);
-app.use('/api/v1/abilities', abilityRouter);
-app.use('/api/v1/skills', skillRouter);
 app.use('/api/v1/users', userRouter);
 app.use('/api/v1/images', imageRouter);
 app.use('/api/v1/pdfs', pdfRouter);

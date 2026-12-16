@@ -21,6 +21,10 @@ const DB = process.env.DATABASE.replace(
   process.env.DATABASE_PASSWORD
 );
 
+// Filters drop fields the schema doesn't define. This is Mongoose 6's default;
+// Mongoose 7 changes it, so it's set explicitly.
+mongoose.set('strictQuery', true);
+
 mongoose
   .connect(DB)
   .then(() => console.log('DB connection successful!'));
