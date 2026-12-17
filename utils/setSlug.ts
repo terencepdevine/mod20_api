@@ -15,11 +15,11 @@ function setSlug(this: any, next: () => void) {
   if (this instanceof mongoose.Document && (this as any).name) {
     (this as any).slug = toSlug((this as any).name);
   }
-  // Handle update operations
+  // Handle update operations. An update with no fields is null.
   else if (this.getUpdate) {
-    const update: UpdateWithName = this.getUpdate();
-    const name = update.name || update.$set?.name;
-    if (name) {
+    const update: UpdateWithName | null = this.getUpdate();
+    const name = update?.name || update?.$set?.name;
+    if (update && name) {
       if (update.$set) {
         update.$set.slug = toSlug(name);
       } else {

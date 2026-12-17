@@ -73,7 +73,9 @@ export const seedAbilitiesAndSkills = async (
     {
       $set: {
         'gameplay.abilities': abilities.map((ability: { _id: Types.ObjectId }) => ability._id),
-        'gameplay.skills': skills.map((skill: { _id: Types.ObjectId }) => skill._id)
+        'gameplay.skills': skills.map((skill: { _id: Types.ObjectId }) => skill._id),
+        // Constitution's modifier adds to hit points
+        'gameplay.hitPointAbility': abilityIdByName.get('Constitution') ?? null
       }
     },
     { session }

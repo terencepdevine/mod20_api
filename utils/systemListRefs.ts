@@ -10,11 +10,16 @@ export interface ItemReference {
   usedBy: string; // Plural, for messages: `"Fire" is used by race resistances: Tiefling`
 }
 
-// Proficiency grants on race traits (any category; ids are unique across collections)
+// Proficiency grants (any category; ids are unique across collections)
 const RACE_TRAIT_PROFICIENCIES: ItemReference = {
   modelName: 'Race',
   path: 'traits.proficiencies.options',
   usedBy: 'race traits'
+};
+const ROLE_PROFICIENCIES: ItemReference = {
+  modelName: 'Role',
+  path: 'proficiencies.options',
+  usedBy: 'roles'
 };
 
 /**
@@ -37,9 +42,9 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     { modelName: 'Race', path: 'conditionImmunities.condition', usedBy: 'race condition immunities' },
     { modelName: 'Track', path: 'thresholds.conditions', usedBy: 'track thresholds' }
   ],
-  'weapon-proficiencies': [RACE_TRAIT_PROFICIENCIES],
-  'armor-proficiencies': [RACE_TRAIT_PROFICIENCIES],
-  'tool-proficiencies': [RACE_TRAIT_PROFICIENCIES]
+  'weapon-proficiencies': [RACE_TRAIT_PROFICIENCIES, ROLE_PROFICIENCIES],
+  'armor-proficiencies': [RACE_TRAIT_PROFICIENCIES, ROLE_PROFICIENCIES],
+  'tool-proficiencies': [RACE_TRAIT_PROFICIENCIES, ROLE_PROFICIENCIES]
 };
 
 /**
@@ -48,7 +53,7 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
  */
 export const SKILL_REFERENCES: ItemReference[] = [
   RACE_TRAIT_PROFICIENCIES,
-  { modelName: 'Role', path: 'skills', usedBy: 'roles' }
+  ROLE_PROFICIENCIES
 ];
 
 /**
@@ -56,9 +61,10 @@ export const SKILL_REFERENCES: ItemReference[] = [
  * to remove abilities still referenced here.
  */
 export const ABILITY_REFERENCES: ItemReference[] = [
-  { modelName: 'Role', path: 'primaryAbility', usedBy: 'roles (primary ability)' },
+  { modelName: 'Role', path: 'primaryAbilities.abilities', usedBy: 'roles (primary abilities)' },
   { modelName: 'Role', path: 'savingThrows', usedBy: 'roles (saving throws)' },
   { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
+  { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
   // Retired from races but kept for future Backgrounds (not shown in the UI)
   { modelName: 'Race', path: 'abilityScoreBonuses.ability', usedBy: 'races (stored ability score bonuses)' }
 ];

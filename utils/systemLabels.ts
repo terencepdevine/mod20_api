@@ -4,8 +4,28 @@ const AppError = require('./appError');
 
 const LABEL_MAX_LENGTH = 30;
 
-// Entities a system can rename. Role can be added here later.
-const LABELLED_ENTITIES = ['race'] as const;
+// Entities a system can rename (subroles don't exist yet; their label is stored)
+const LABELLED_ENTITIES = ['race', 'role', 'subrole'] as const;
+
+type LabelledEntity = (typeof LABELLED_ENTITIES)[number];
+
+const LABEL_DEFAULTS: Record<LabelledEntity, Required<SystemEntityLabel>> = {
+  race: { singular: 'Race', plural: 'Races' },
+  role: { singular: 'Role', plural: 'Roles' },
+  subrole: { singular: 'Subrole', plural: 'Subroles' }
+};
+
+/**
+ * The plural display name of an entity, e.g. "Classes" for roles, for text the
+ * API builds (navigation). Matches the client's getEntityLabel: a singular
+ * alone gets an "s" unless it already ends in one.
+ */
+export const getPluralLabel = (labels: SystemLabels | undefined, entity: LabelledEntity): string => {
+  const label = labels?.[entity];
+  if (label?.plural) return label.plural;
+  if (label?.singular) return /s$/i.test(label.singular) ? label.singular : `${label.singular}s`;
+  return LABEL_DEFAULTS[entity].plural;
+};
 
 /**
  * Validates SystemLabels from a request and returns only the labels that are
