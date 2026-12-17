@@ -1,12 +1,14 @@
 const connectDB = require('./connectDB');
 
 /**
- * Seeds every existing system's lists (creature types, sizes, movement types,
- * sense types, damage types) with the 5e defaults. New systems are seeded when
- * they are created; this covers systems created before lists existed.
+ * Seeds every existing system's empty lists with the 5e defaults. New systems
+ * are seeded when they are created; this covers systems created before a list
+ * kind existed (e.g. tool groups: Artisan's Tools, Gaming Sets, Musical
+ * Instruments).
  *
  * Only kinds with no items are seeded, so a system's own lists are never
- * touched and the script is safe to re-run.
+ * touched and the script is safe to re-run. Existing tools keep no group;
+ * set them in the Tool Proficiencies admin.
  *
  * Uses the compiled seeding code, so run `npm run build` first.
  * Dry run by default. Usage (from the mod20_api folder):

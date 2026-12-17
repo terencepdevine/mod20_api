@@ -13,6 +13,7 @@ export interface SystemListItemDocument {
   kind: SystemListKind;
   system: Types.ObjectId;
   isDefault?: boolean;
+  group?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +57,12 @@ const systemListItemSchema = new Schema<SystemListItemDocument>(
     // kinds in SYSTEM_LIST_KINDS_WITH_DEFAULT; checked by the list controller)
     isDefault: {
       type: Boolean
+    },
+    // The item's group, an item of the kind's group list (SYSTEM_LIST_GROUP_KINDS;
+    // tools: tool-groups). Checked by the list controller.
+    group: {
+      type: Schema.Types.ObjectId,
+      ref: 'SystemListItem'
     }
   },
   {

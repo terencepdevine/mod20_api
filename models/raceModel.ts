@@ -467,7 +467,8 @@ raceSchema.pre(/^find/, function(this: any, next: () => void) {
     select: '-__v'
   }).populate({
     // Skills or list items, by each grant's category (ProficiencyOptionType)
-    path: 'traits.proficiencies.options',
+    // and tool groups (ProficiencyOptionType)
+    path: 'traits.proficiencies.options traits.proficiencies.group',
     select: 'name description',
     options: { skipPopulation: true }
   })

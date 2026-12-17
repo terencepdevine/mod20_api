@@ -1,7 +1,8 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
-import { PrimaryAbilityMode, ProficiencyGrant, RoleFields } from '@mod20/types';
+import { PrimaryAbilityMode, ProficiencyGrant, RoleColumnFormat, RoleFields } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES, ROLE_HIT_DICE } from '../utils/roleInput';
+import { MAX_ROLE_COLUMNS, ROLE_COLUMN_FORMATS, ROLE_COLUMN_NAME_MAX_LENGTH } from '../utils/roleColumns';
 const setSlug = require('../utils/setSlug');
 
 // Stored shape: shared scalar fields plus ObjectId references.
@@ -12,9 +13,64 @@ interface RoleDocument extends RoleFields {
   primaryAbilities: { abilities: Types.ObjectId[]; mode: PrimaryAbilityMode };
   savingThrows: Types.ObjectId[];
   proficiencies: ProficiencyGrant<Types.ObjectId>[];
+  columns: Array<{ _id: Types.ObjectId; name: string; format: RoleColumnFormat; values: string[] }>;
+  multiclass: {
+    prerequisites?: { abilities: Types.ObjectId[]; mode: PrimaryAbilityMode };
+    proficiencies: ProficiencyGrant<Types.ObjectId>[];
+  };
   createdAt: Date;
   updatedAt: Date;
 }
+
+// 1 to 3 abilities and how they combine (RolePrimaryAbilities): a role's
+// primary abilities and its multiclass prerequisites. Checked by parseRoleInput.
+const roleAbilitiesSchema = new Schema(
+  {
+    abilities: {
+      type: [{ type: Schema.Types.ObjectId, ref: 'Ability' }],
+      validate: {
+        validator: (abilities: Types.ObjectId[]) => abilities.length <= MAX_PRIMARY_ABILITIES,
+        message: `A role can list at most ${MAX_PRIMARY_ABILITIES} abilities`
+      }
+    },
+    mode: {
+      type: String,
+      enum: { values: PRIMARY_ABILITY_MODES, message: 'Ability mode must be "all" or "any"' },
+      default: 'any'
+    }
+  },
+  { _id: false }
+);
+
+// What taking the role as a multiclass needs and gives (RoleMulticlass). No
+// prerequisites means the role's primary abilities.
+const roleMulticlassSchema = new Schema({ prerequisites: roleAbilitiesSchema }, { _id: false });
+addProficiencyGrants(roleMulticlassSchema, 'proficiencies');
+
+// A class table column (RoleColumn in @mod20/types). Keeps its _id, sent as
+// `id`, so other things can point at a column across edits. Values (one per
+// level of the system's max level) are checked by parseRoleColumns and fitted
+// to a new max level by fitRoleColumns.
+const roleColumnSchema = new Schema(
+  {
+    name: {
+      type: String,
+      required: [true, 'A column needs a name'],
+      trim: true,
+      maxlength: [ROLE_COLUMN_NAME_MAX_LENGTH, `A column name must have ${ROLE_COLUMN_NAME_MAX_LENGTH} characters or fewer`]
+    },
+    format: {
+      type: String,
+      required: true,
+      enum: { values: ROLE_COLUMN_FORMATS, message: 'Unknown column format: {VALUE}' }
+    },
+    values: { type: [String], default: [] }
+  },
+  {
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+  }
+);
 
 const roleSchema = new Schema<RoleDocument>(
   {
@@ -38,24 +94,13 @@ const roleSchema = new Schema<RoleDocument>(
     // "Strength or Dexterity" (any) or "Dexterity and Wisdom" (all). Saved
     // roles have 1 to 3 (parseRoleInput); migrated ones without may have none.
     primaryAbilities: {
-      type: new Schema(
-        {
-          abilities: {
-            type: [{ type: Schema.Types.ObjectId, ref: 'Ability' }],
-            validate: {
-              validator: (abilities: Types.ObjectId[]) => abilities.length <= MAX_PRIMARY_ABILITIES,
-              message: `A role can have at most ${MAX_PRIMARY_ABILITIES} primary abilities`
-            }
-          },
-          mode: {
-            type: String,
-            enum: { values: PRIMARY_ABILITY_MODES, message: 'Primary ability mode must be "all" or "any"' },
-            default: 'any'
-          }
-        },
-        { _id: false }
-      ),
+      type: roleAbilitiesSchema,
       default: () => ({ abilities: [], mode: 'any' })
+    },
+    // Multiclass prerequisites and proficiencies (RoleMulticlass)
+    multiclass: {
+      type: roleMulticlassSchema,
+      default: () => ({})
     },
     savingThrows: [
       {
@@ -99,6 +144,15 @@ const roleSchema = new Schema<RoleDocument>(
           return images.length <= 9;
         },
         message: 'A role cannot have more than 9 images'
+      }
+    },
+    // Class table columns in display order (Rages, Sneak Attack)
+    columns: {
+      type: [roleColumnSchema],
+      default: [],
+      validate: {
+        validator: (columns: unknown[]) => columns.length <= MAX_ROLE_COLUMNS,
+        message: `A role can have at most ${MAX_ROLE_COLUMNS} columns`
       }
     },
     backgroundImageId: String,
@@ -154,9 +208,13 @@ roleSchema.pre('findOneAndUpdate', setSlug);
 roleSchema.pre(/^find/, function(this: any, next: () => void) {
   if (this.options.skipPopulation) return next();
 
-  this.populate({ path: 'primaryAbilities.abilities', select: 'name abbr description' })
-    .populate({ path: 'savingThrows', select: 'name abbr description' })
-    .populate({ path: 'proficiencies.options', select: 'name description' });
+  this.populate({
+    path: 'primaryAbilities.abilities savingThrows multiclass.prerequisites.abilities',
+    select: 'name abbr description'
+  }).populate({
+    path: 'proficiencies.options proficiencies.group multiclass.proficiencies.options multiclass.proficiencies.group',
+    select: 'name description'
+  });
 
   // Only populate features if explicitly requested (prevents timeout when loading systems list)
   // Features will be populated when directly querying a single role

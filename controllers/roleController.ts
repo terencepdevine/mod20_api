@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { Types } from 'mongoose';
 import { findSystemId, systemSlugFilter as roleFilter } from '../utils/systemScope';
 import { parseRoleInput } from '../utils/roleInput';
 
@@ -44,15 +45,19 @@ exports.getRole = catchAsync(
 exports.createRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     // The system always comes from the URL, never the request body. Looked up
-    // once: its id scopes the role, its character lists the role.
+    // once: its id scopes the role, its character lists the role, its max
+    // level sizes the class table columns.
     const system = await System.findOne(
       { slug: req.params.systemSlug },
-      '_id character',
+      '_id character gameplay.maxLevel',
       { skipPopulation: true }
     );
     if (!system) return next(new AppError('No system found with that slug', 404));
 
-    const data = await parseRoleInput(req.body, system._id, { partial: false });
+    const data = await parseRoleInput(req.body, system._id, {
+      partial: false,
+      maxLevel: system.gameplay.maxLevel
+    });
     const newRole = await Role.create({ ...data, system: system._id });
 
     // Add the role to the SystemCharacter's roles array
@@ -78,8 +83,27 @@ exports.createRole = catchAsync(
 
 exports.updateRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const filter = await roleFilter(req);
-    const data = await parseRoleInput(req.body, filter.system, { partial: true });
+    // The system's max level sizes the class table columns; the role's stored
+    // columns are the ones a request can keep by id (or remove, if unused)
+    const system = await System.findOne(
+      { slug: req.params.systemSlug },
+      '_id gameplay.maxLevel',
+      { skipPopulation: true }
+    );
+    if (!system) return next(new AppError('No system found with that slug', 404));
+    const filter = { slug: req.params.sectionSlug, system: system._id };
+    const stored: { _id: Types.ObjectId; columns: Array<{ _id: Types.ObjectId; name: string }> } | null =
+      await Role.findOne(filter, 'columns', { skipPopulation: true }).lean();
+    if (!stored) return next(new AppError('No Role found with that slug', 404));
+
+    const data = await parseRoleInput(req.body, system._id, {
+      partial: true,
+      maxLevel: system.gameplay.maxLevel,
+      stored: {
+        id: stored._id,
+        columns: stored.columns.map((column) => ({ id: column._id.toString(), name: column.name }))
+      }
+    });
 
     const role = await Role.findOneAndUpdate(filter, data, { new: true, runValidators: true });
     if (!role) return next(new AppError('No Role found with that slug', 404));

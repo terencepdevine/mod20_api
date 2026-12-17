@@ -9,6 +9,8 @@ const connectDB = require('./connectDB');
  *   length is padded with its last value or trimmed.
  * - gameplay.hitPointAbility: the system's ability named Constitution, when it
  *   has none (or one that isn't its own ability).
+ * - gameplay.multiclassing: on, with a minimum score of 13
+ *   (DEFAULT_MULTICLASSING), for each setting missing or invalid.
  * Safe to run twice: a second run finds nothing to change.
  *
  * Uses the compiled utils/systemGameplay.ts, the same default and fitting as
@@ -23,8 +25,10 @@ const apply = process.argv.includes('--apply');
 
 const {
   DEFAULT_MAX_LEVEL,
+  DEFAULT_MULTICLASSING,
   defaultProficiencyBonus,
   fitProficiencyBonus,
+  isMulticlassScore,
   isProficiencyBonusValue
 } = require('../dist/mod20_api/utils/systemGameplay');
 const same = (a = [], b = []) => a.length === b.length && a.every((value, index) => value === b[index]);
@@ -69,6 +73,22 @@ async function migrateSystemClassSettings() {
           if (gameplay.hitPointAbility !== null) set['gameplay.hitPointAbility'] = null;
           changes.push('no Constitution ability: hitPointAbility left empty (set it in the admin)');
         }
+      }
+
+      // Kept settings that are valid; the defaults for the rest
+      const multiclassing = gameplay.multiclassing;
+      const fittedMulticlassing = {
+        enabled: typeof multiclassing?.enabled === 'boolean' ? multiclassing.enabled : DEFAULT_MULTICLASSING.enabled,
+        minimumScore: isMulticlassScore(multiclassing?.minimumScore)
+          ? multiclassing.minimumScore
+          : DEFAULT_MULTICLASSING.minimumScore
+      };
+      if (
+        fittedMulticlassing.enabled !== multiclassing?.enabled ||
+        fittedMulticlassing.minimumScore !== multiclassing?.minimumScore
+      ) {
+        set['gameplay.multiclassing'] = fittedMulticlassing;
+        changes.push(`multiclassing ${JSON.stringify(multiclassing ?? null)} -> ${JSON.stringify(fittedMulticlassing)}`);
       }
 
       if (changes.length) {

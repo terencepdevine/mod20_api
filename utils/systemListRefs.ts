@@ -21,6 +21,23 @@ const ROLE_PROFICIENCIES: ItemReference = {
   path: 'proficiencies.options',
   usedBy: 'roles'
 };
+const ROLE_MULTICLASS_PROFICIENCIES: ItemReference = {
+  modelName: 'Role',
+  path: 'multiclass.proficiencies.options',
+  usedBy: 'roles (multiclassing)'
+};
+const FEATURE_PROFICIENCIES: ItemReference = {
+  modelName: 'Feature',
+  path: 'proficiencies.options',
+  usedBy: 'features'
+};
+// Everything that grants proficiencies
+const PROFICIENCY_GRANTS: ItemReference[] = [
+  RACE_TRAIT_PROFICIENCIES,
+  ROLE_PROFICIENCIES,
+  ROLE_MULTICLASS_PROFICIENCIES,
+  FEATURE_PROFICIENCIES
+];
 
 /**
  * Every field that stores an id from a system list, by list kind. Saving a
@@ -42,19 +59,23 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     { modelName: 'Race', path: 'conditionImmunities.condition', usedBy: 'race condition immunities' },
     { modelName: 'Track', path: 'thresholds.conditions', usedBy: 'track thresholds' }
   ],
-  'weapon-proficiencies': [RACE_TRAIT_PROFICIENCIES, ROLE_PROFICIENCIES],
-  'armor-proficiencies': [RACE_TRAIT_PROFICIENCIES, ROLE_PROFICIENCIES],
-  'tool-proficiencies': [RACE_TRAIT_PROFICIENCIES, ROLE_PROFICIENCIES]
+  'weapon-proficiencies': PROFICIENCY_GRANTS,
+  'armor-proficiencies': PROFICIENCY_GRANTS,
+  'tool-groups': [
+    { modelName: 'SystemListItem', path: 'group', usedBy: 'tool proficiencies' },
+    { modelName: 'Race', path: 'traits.proficiencies.group', usedBy: 'race traits' },
+    { modelName: 'Role', path: 'proficiencies.group', usedBy: 'roles' },
+    { modelName: 'Role', path: 'multiclass.proficiencies.group', usedBy: 'roles (multiclassing)' },
+    { modelName: 'Feature', path: 'proficiencies.group', usedBy: 'features' }
+  ],
+  'tool-proficiencies': PROFICIENCY_GRANTS
 };
 
 /**
  * Every field that stores a Skill id. Saving a system's skills refuses to
  * remove skills still referenced here.
  */
-export const SKILL_REFERENCES: ItemReference[] = [
-  RACE_TRAIT_PROFICIENCIES,
-  ROLE_PROFICIENCIES
-];
+export const SKILL_REFERENCES: ItemReference[] = PROFICIENCY_GRANTS;
 
 /**
  * Every field that stores an Ability id. Saving a system's abilities refuses
@@ -63,6 +84,11 @@ export const SKILL_REFERENCES: ItemReference[] = [
 export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Role', path: 'primaryAbilities.abilities', usedBy: 'roles (primary abilities)' },
   { modelName: 'Role', path: 'savingThrows', usedBy: 'roles (saving throws)' },
+  { modelName: 'Role', path: 'multiclass.prerequisites.abilities', usedBy: 'roles (multiclass prerequisites)' },
+  // Ability modifier amounts (ScalingAmount)
+  { modelName: 'Feature', path: 'uses.amount.ability', usedBy: 'features (uses)' },
+  { modelName: 'Feature', path: 'uses.shortRestRegain.ability', usedBy: 'features (short rest regain)' },
+  { modelName: 'Feature', path: 'choices.count.ability', usedBy: 'features (choice counts)' },
   { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
   { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
   // Retired from races but kept for future Backgrounds (not shown in the UI)

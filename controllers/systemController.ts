@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 
 // Models
 const System = require('../models/systemModel');
@@ -19,7 +19,7 @@ import { seedSystemLists } from '../utils/seedSystemLists';
 import { seedAbilitiesAndSkills } from '../utils/seedAbilitiesAndSkills';
 import { deleteSystemMedia } from '../utils/mediaFiles';
 import { getPluralLabel, parseSystemLabels } from '../utils/systemLabels';
-import { parseGameplaySettings } from '../utils/systemGameplay';
+import { fitRoleColumns, parseGameplaySettings } from '../utils/systemGameplay';
 import { assertNothingAboveLevel } from '../utils/levelLimits';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
@@ -270,15 +270,25 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
   // Manually set updatedAt timestamp
   systemUpdates.updatedAt = new Date();
 
-  // Update the system
-  const system = await System.findOneAndUpdate(
-    { slug: req.params.systemSlug },
-    systemUpdates,
-    {
-      new: true,
-      runValidators: true
-    }
-  );
+  // Update the system. A max level change also fits every role's class table
+  // columns to it, in the same transaction.
+  const maxLevelChanged = gameplaySettings.maxLevel !== existingSystem.gameplay?.maxLevel;
+  let system;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      system = await System.findOneAndUpdate(
+        { slug: req.params.systemSlug },
+        systemUpdates,
+        { new: true, runValidators: true, session }
+      );
+      if (maxLevelChanged) {
+        await fitRoleColumns(existingSystem._id, gameplaySettings.maxLevel, session);
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
 
   res.status(200).json({
     status: 'success',

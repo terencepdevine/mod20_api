@@ -1,0 +1,260 @@
+import { Types } from 'mongoose';
+import { FeatureUsesInput, ProficiencyGrantInput, ScalingAmountInput, TraitRecharge } from '@mod20/types';
+import { hasRichText } from './richText';
+import { parseProficiencyGrants } from './proficiencyGrants';
+import { parseScalingAmount } from './scalingAmount';
+
+const AppError = require('./appError');
+
+export const RECHARGES: TraitRecharge[] = ['shortRest', 'longRest'];
+export const MAX_FEATURE_CHOICES = 5;
+export const MAX_CHOICE_OPTIONS = 60;
+export const CHOICE_NAME_MAX_LENGTH = 80;
+export const PREREQUISITE_MAX_LENGTH = 200;
+const OPTION_DESCRIPTION_MAX_LENGTH = 20000;
+
+/**
+ * A choice ready to store. Choices and options sent with an id keep it as
+ * _id; new ones get one from Mongoose.
+ */
+export interface FeatureChoiceSaveData {
+  _id?: string;
+  name: string;
+  count: ScalingAmountInput;
+  options: Array<{ _id?: string; name: string; description?: string; minLevel?: number; prerequisite?: string }>;
+}
+
+/**
+ * A role feature's level: a whole number from 1 to the system's max level.
+ * Create, update and reorder all use this check.
+ */
+export const parseLevel = (level: unknown, maxLevel: number, label = 'Feature level'): number => {
+  if (level === undefined || level === null || level === '') {
+    throw new AppError('Role features must have a level', 400);
+  }
+  if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+    throw new AppError(`${label} must be a whole number from 1 to ${maxLevel}`, 400);
+  }
+  return level as number;
+};
+
+export const parseOrder = (order: unknown, label = 'Feature order'): number => {
+  if (!Number.isInteger(order) || (order as number) < 0) {
+    throw new AppError(`${label} must be a whole number of 0 or more`, 400);
+  }
+  return order as number;
+};
+
+export interface FeatureChanges {
+  $set: {
+    name?: string;
+    description?: string;
+    level?: number;
+    order?: number;
+    uses?: FeatureUsesInput;
+    proficiencies?: ProficiencyGrantInput[];
+    improves?: string;
+    showInTable?: boolean;
+    choices?: FeatureChoiceSaveData[];
+  };
+  $unset: { description?: ''; uses?: ''; improves?: '' };
+}
+
+interface FeatureOwnerContext {
+  systemId: Types.ObjectId;
+  maxLevel: number;
+  // Ids of the owning role's class table columns (column amounts)
+  columnIds: string[];
+}
+
+/**
+ * Validates a feature's uses: an amount, a recharge, and for long rest
+ * features an optional short rest regain. Amounts are ScalingAmounts of the
+ * owner's system and columns.
+ */
+const parseFeatureUses = async (raw: unknown, { systemId, columnIds }: FeatureOwnerContext) => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new AppError('uses must be { amount, recharge, shortRestRegain? } or null', 400);
+  }
+  const { amount, recharge, shortRestRegain } = raw as Record<string, unknown>;
+  if (!RECHARGES.includes(recharge as TraitRecharge)) {
+    throw new AppError(`uses.recharge must be one of ${RECHARGES.join(', ')}`, 400);
+  }
+
+  const uses: FeatureUsesInput = {
+    amount: await parseScalingAmount(amount, { systemId, columnIds, label: 'uses.amount' }),
+    recharge: recharge as TraitRecharge
+  };
+  if (shortRestRegain !== undefined && shortRestRegain !== null) {
+    if (recharge !== 'longRest') {
+      throw new AppError('uses.shortRestRegain is only for features that recharge on a long rest', 400);
+    }
+    uses.shortRestRegain = await parseScalingAmount(shortRestRegain, {
+      systemId,
+      columnIds,
+      label: 'uses.shortRestRegain'
+    });
+  }
+  return uses;
+};
+
+// A trimmed name of 1 to CHOICE_NAME_MAX_LENGTH characters, or a 400
+const requireName = (value: unknown, label: string): string => {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > CHOICE_NAME_MAX_LENGTH) {
+    throw new AppError(`${label} needs a name of 1 to ${CHOICE_NAME_MAX_LENGTH} characters`, 400);
+  }
+  return name;
+};
+
+// A subdocument id sent to keep an existing entry, as _id
+const keepId = (id: unknown, label: string): { _id?: string } => {
+  if (id === undefined || id === null || id === '') return {};
+  if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) throw new AppError(`${label} has an invalid id`, 400);
+  return { _id: id };
+};
+
+// Throws a 400 unless names are distinct, ignoring case
+const assertDistinct = (names: string[], message: (name: string) => string) => {
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name.toLowerCase())) throw new AppError(message(name), 400);
+    seen.add(name.toLowerCase());
+  }
+};
+
+/**
+ * Validates a feature's choices (FeatureChoiceInput): at most
+ * MAX_FEATURE_CHOICES, each with a name unique in the feature, a count (a
+ * ScalingAmount; a fixed count is no more than the options) and 1 to
+ * MAX_CHOICE_OPTIONS options. Options have names unique in their choice, an
+ * optional rich text description and plain text prerequisite, and an
+ * optional minLevel from 1 to maxLevel. That minLevel is at least the
+ * feature's level is checked by the controller, which knows the stored level.
+ */
+const parseFeatureChoices = async (raw: unknown, context: FeatureOwnerContext): Promise<FeatureChoiceSaveData[]> => {
+  if (!Array.isArray(raw)) throw new AppError('choices must be a list', 400);
+  if (raw.length > MAX_FEATURE_CHOICES) {
+    throw new AppError(`A feature can offer at most ${MAX_FEATURE_CHOICES} choices`, 400);
+  }
+
+  const choices: FeatureChoiceSaveData[] = [];
+  for (const [choiceIndex, entry] of raw.entries()) {
+    const { id, name, count, options } = (entry ?? {}) as Record<string, unknown>;
+    const choiceName = requireName(name, `Choice ${choiceIndex + 1}`);
+    const label = `Choice "${choiceName}"`;
+
+    if (!Array.isArray(options) || options.length < 1 || options.length > MAX_CHOICE_OPTIONS) {
+      throw new AppError(`${label} needs 1 to ${MAX_CHOICE_OPTIONS} options`, 400);
+    }
+    const parsedOptions = options.map((option: unknown, optionIndex: number) => {
+      const fields = (option ?? {}) as Record<string, unknown>;
+      const optionName = requireName(fields.name, `${label}, option ${optionIndex + 1}`);
+      const optionLabel = `${label}, option "${optionName}"`;
+
+      const { description, minLevel, prerequisite } = fields;
+      if (description !== undefined && description !== null && typeof description !== 'string') {
+        throw new AppError(`${optionLabel}: description must be text`, 400);
+      }
+      if (typeof description === 'string' && description.length > OPTION_DESCRIPTION_MAX_LENGTH) {
+        throw new AppError(`${optionLabel}: description is too long`, 400);
+      }
+      if (prerequisite !== undefined && prerequisite !== null && typeof prerequisite !== 'string') {
+        throw new AppError(`${optionLabel}: prerequisite must be text`, 400);
+      }
+      const prerequisiteText = typeof prerequisite === 'string' ? prerequisite.trim() : '';
+      if (prerequisiteText.length > PREREQUISITE_MAX_LENGTH) {
+        throw new AppError(`${optionLabel}: prerequisite must have ${PREREQUISITE_MAX_LENGTH} characters or fewer`, 400);
+      }
+      const hasMinLevel = minLevel !== undefined && minLevel !== null;
+
+      return {
+        ...keepId(fields.id, optionLabel),
+        name: optionName,
+        // Rich text; an empty editor means none
+        ...(hasRichText(description) && { description: (description as string).trim() }),
+        ...(hasMinLevel && { minLevel: parseLevel(minLevel, context.maxLevel, `${optionLabel}: minLevel`) }),
+        ...(prerequisiteText && { prerequisite: prerequisiteText })
+      };
+    });
+    assertDistinct(
+      parsedOptions.map((option) => option.name),
+      (optionName) => `${label} has two options named "${optionName}"`
+    );
+
+    const parsedCount = await parseScalingAmount(count, { ...context, label: `${label}: count` });
+    if (parsedCount.type === 'fixed' && parsedCount.value > parsedOptions.length) {
+      throw new AppError(`${label}: can't choose ${parsedCount.value} of ${parsedOptions.length} options`, 400);
+    }
+
+    choices.push({ ...keepId(id, label), name: choiceName, count: parsedCount, options: parsedOptions });
+  }
+  assertDistinct(
+    choices.map((choice) => choice.name),
+    (choiceName) => `Two choices are named "${choiceName}"`
+  );
+
+  return choices;
+};
+
+/**
+ * Validates a feature create or update body (FeatureInput). Only the fields
+ * below are read (entity, entityType and system come from the URL). A create
+ * needs a name and a level. A description must be rich text; an empty editor
+ * ("<p></p>") or null clears it, as null clears uses and improves. Name
+ * length is checked by the model; that improves is an earlier feature of the
+ * same owner, and that choice option levels are at least the feature's, are
+ * checked by the controller (it needs the owner's stored features).
+ */
+export const parseFeatureInput = async (
+  body: unknown,
+  context: FeatureOwnerContext,
+  { partial }: { partial: boolean }
+): Promise<FeatureChanges> => {
+  const input = (body ?? {}) as Record<string, unknown>;
+  const changes: FeatureChanges = { $set: {}, $unset: {} };
+
+  if (input.name !== undefined) {
+    if (typeof input.name !== 'string') throw new AppError('name must be text', 400);
+    changes.$set.name = input.name;
+  } else if (!partial) {
+    throw new AppError('Feature name is required', 400);
+  }
+
+  if (input.description !== undefined) {
+    const { description } = input;
+    if (description !== null && typeof description !== 'string') {
+      throw new AppError('description must be text', 400);
+    }
+    if (hasRichText(description)) changes.$set.description = (description as string).trim();
+    else changes.$unset.description = '';
+  }
+
+  if (input.level !== undefined || !partial) changes.$set.level = parseLevel(input.level, context.maxLevel);
+  if (input.order !== undefined) changes.$set.order = parseOrder(input.order);
+
+  if (input.uses === null) changes.$unset.uses = '';
+  else if (input.uses !== undefined) changes.$set.uses = await parseFeatureUses(input.uses, context);
+
+  if (input.proficiencies !== undefined) {
+    changes.$set.proficiencies = await parseProficiencyGrants(input.proficiencies, context.systemId, 'Feature');
+  }
+
+  if (input.improves === null || input.improves === '') {
+    changes.$unset.improves = '';
+  } else if (input.improves !== undefined) {
+    if (typeof input.improves !== 'string' || !Types.ObjectId.isValid(input.improves)) {
+      throw new AppError('improves must be a feature id or null', 400);
+    }
+    changes.$set.improves = input.improves;
+  }
+
+  if (input.choices !== undefined) changes.$set.choices = await parseFeatureChoices(input.choices, context);
+
+  if (input.showInTable !== undefined) {
+    if (typeof input.showInTable !== 'boolean') throw new AppError('showInTable must be true or false', 400);
+    changes.$set.showInTable = input.showInTable;
+  }
+
+  return changes;
+};
