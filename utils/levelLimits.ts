@@ -75,11 +75,40 @@ const RACE_LINEAGE_OPTIONS: LevelUsage = {
   }
 };
 
+const ROLE_FEATURE_CHOICE_OPTIONS: LevelUsage = {
+  label: 'Role feature choice options',
+  findAbove: async (systemId, maxLevel) => {
+    const features: Array<{
+      name: string;
+      entity: Types.ObjectId;
+      choices: Array<{ name: string; options: Array<{ name: string; minLevel?: number }> }>;
+    }> = await Feature.find(
+      { system: systemId, entityType: 'Role', 'choices.options.minLevel': { $gt: maxLevel } },
+      'name entity choices.name choices.options.name choices.options.minLevel',
+      { skipPopulation: true }
+    ).lean();
+    if (!features.length) return [];
+    const roleName = nameById(
+      await Role.find({ _id: { $in: features.map((feature) => feature.entity) } }, 'name', { skipPopulation: true }).lean()
+    );
+    return features.flatMap((feature) =>
+      feature.choices.flatMap((choice) =>
+        choice.options
+          .filter((option) => (option.minLevel ?? 0) > maxLevel)
+          .map(
+            (option) =>
+              `${roleName(feature.entity)}: ${feature.name}, ${choice.name}, "${option.name}" (level ${option.minLevel})`
+          )
+      )
+    );
+  }
+};
+
 /**
  * Everything gained at a level. Add new level-gated data here (class table
  * columns, subrole levels, ...) so lowering a max level checks it too.
  */
-const LEVEL_USAGES: LevelUsage[] = [ROLE_FEATURES, RACE_TRAITS, RACE_LINEAGE_OPTIONS];
+const LEVEL_USAGES: LevelUsage[] = [ROLE_FEATURES, ROLE_FEATURE_CHOICE_OPTIONS, RACE_TRAITS, RACE_LINEAGE_OPTIONS];
 
 /**
  * Throws a 400 listing everything in the system above maxLevel, by kind:

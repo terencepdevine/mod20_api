@@ -4,7 +4,20 @@ interface SystemListDefault {
   name: string;
   description?: string;
   isDefault?: boolean; // Only in kinds listed in SYSTEM_LIST_KINDS_WITH_DEFAULT
+  group?: string; // tool-proficiencies only: the name of a tool-groups default
 }
+
+/**
+ * Kinds whose items can belong to a group, and the kind of the groups.
+ * Tools: Lute is in Musical Instruments.
+ */
+export const SYSTEM_LIST_GROUP_KINDS: Partial<Record<SystemListKind, SystemListKind>> = {
+  'tool-proficiencies': 'tool-groups'
+};
+
+const ARTISANS_TOOLS = "Artisan's Tools";
+const GAMING_SETS = 'Gaming Sets';
+const MUSICAL_INSTRUMENTS = 'Musical Instruments';
 
 /**
  * Kinds whose list can mark one item as the default. Movement types: the
@@ -171,34 +184,49 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     { name: 'Heavy Armor' },
     { name: 'Shields' }
   ],
+  // Groups tool choices can offer: "Choose 3 Musical Instruments". Seeded
+  // before tool-proficiencies, whose defaults name them.
+  'tool-groups': [{ name: ARTISANS_TOOLS }, { name: GAMING_SETS }, { name: MUSICAL_INSTRUMENTS }],
   'tool-proficiencies': [
-    { name: "Alchemist's Supplies" },
-    { name: "Brewer's Supplies" },
-    { name: "Calligrapher's Supplies" },
-    { name: "Carpenter's Tools" },
-    { name: "Cartographer's Tools" },
-    { name: "Cobbler's Tools" },
-    { name: "Cook's Utensils" },
-    { name: "Glassblower's Tools" },
-    { name: "Jeweler's Tools" },
-    { name: "Leatherworker's Tools" },
-    { name: "Mason's Tools" },
-    { name: "Painter's Supplies" },
-    { name: "Potter's Tools" },
-    { name: "Smith's Tools" },
-    { name: "Tinker's Tools" },
-    { name: "Weaver's Tools" },
-    { name: "Woodcarver's Tools" },
+    { name: "Alchemist's Supplies", group: ARTISANS_TOOLS },
+    { name: "Brewer's Supplies", group: ARTISANS_TOOLS },
+    { name: "Calligrapher's Supplies", group: ARTISANS_TOOLS },
+    { name: "Carpenter's Tools", group: ARTISANS_TOOLS },
+    { name: "Cartographer's Tools", group: ARTISANS_TOOLS },
+    { name: "Cobbler's Tools", group: ARTISANS_TOOLS },
+    { name: "Cook's Utensils", group: ARTISANS_TOOLS },
+    { name: "Glassblower's Tools", group: ARTISANS_TOOLS },
+    { name: "Jeweler's Tools", group: ARTISANS_TOOLS },
+    { name: "Leatherworker's Tools", group: ARTISANS_TOOLS },
+    { name: "Mason's Tools", group: ARTISANS_TOOLS },
+    { name: "Painter's Supplies", group: ARTISANS_TOOLS },
+    { name: "Potter's Tools", group: ARTISANS_TOOLS },
+    { name: "Smith's Tools", group: ARTISANS_TOOLS },
+    { name: "Tinker's Tools", group: ARTISANS_TOOLS },
+    { name: "Weaver's Tools", group: ARTISANS_TOOLS },
+    { name: "Woodcarver's Tools", group: ARTISANS_TOOLS },
     { name: 'Disguise Kit' },
     { name: 'Forgery Kit' },
-    { name: 'Gaming Set' },
     { name: 'Herbalism Kit' },
-    { name: 'Musical Instrument' },
     { name: "Navigator's Tools" },
     { name: "Poisoner's Kit" },
     { name: "Thieves' Tools" },
     { name: 'Vehicles (Land)' },
-    { name: 'Vehicles (Water)' }
+    { name: 'Vehicles (Water)' },
+    { name: 'Dice Set', group: GAMING_SETS },
+    { name: 'Dragonchess Set', group: GAMING_SETS },
+    { name: 'Playing Cards', group: GAMING_SETS },
+    { name: 'Three-Dragon Ante Set', group: GAMING_SETS },
+    { name: 'Bagpipes', group: MUSICAL_INSTRUMENTS },
+    { name: 'Drum', group: MUSICAL_INSTRUMENTS },
+    { name: 'Dulcimer', group: MUSICAL_INSTRUMENTS },
+    { name: 'Flute', group: MUSICAL_INSTRUMENTS },
+    { name: 'Horn', group: MUSICAL_INSTRUMENTS },
+    { name: 'Lute', group: MUSICAL_INSTRUMENTS },
+    { name: 'Lyre', group: MUSICAL_INSTRUMENTS },
+    { name: 'Pan Flute', group: MUSICAL_INSTRUMENTS },
+    { name: 'Shawm', group: MUSICAL_INSTRUMENTS },
+    { name: 'Viol', group: MUSICAL_INSTRUMENTS }
   ]
 };
 

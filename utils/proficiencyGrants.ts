@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { ProficiencyCategory, ProficiencyGrantInput, SystemListKind } from '@mod20/types';
+import { ExpertiseCategory, ProficiencyCategory, ProficiencyGrantInput, SystemListKind } from '@mod20/types';
 
 const Skill = require('../models/skillModel');
 const SystemListItem = require('../models/systemListItemModel');
@@ -18,6 +18,11 @@ const CATEGORY_NAMES: Record<ProficiencyCategory, string> = {
   armor: 'armor proficiencies',
   tool: 'tool proficiencies'
 };
+
+const EXPERTISE_CATEGORIES: readonly ExpertiseCategory[] = ['skill', 'tool'];
+
+const isExpertiseCategory = (category: ProficiencyCategory): category is ExpertiseCategory =>
+  (EXPERTISE_CATEGORIES as readonly string[]).includes(category);
 
 const isCategory = (value: unknown): value is ProficiencyCategory =>
   typeof value === 'string' && value in CATEGORY_NAMES;
@@ -39,8 +44,10 @@ const findOptions = (
  * Options are distinct skills or list items of the system, for the grant's
  * category. A fixed grant has at least one option. A choice has a whole count
  * of at least 1, and with options, fewer than their number (picking all of
- * them is a fixed grant). An item is granted outright by at most one fixed
- * grant. position prefixes messages, e.g. "Trait 2".
+ * them is a fixed grant). A tool choice can offer one of the system's tool
+ * groups instead of options. Expertise is for skill and tool grants only.
+ * An item is granted outright (proficiency or expertise) by at most one
+ * fixed grant. position prefixes messages, e.g. "Trait 2".
  */
 export const parseProficiencyGrants = async (
   raw: unknown,
@@ -50,11 +57,13 @@ export const parseProficiencyGrants = async (
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new AppError(`${position}: proficiencies must be a list`, 400);
 
-  const fixedIds = new Set<string>();
+  // Items granted outright, kept apart for proficiency and expertise: a tool
+  // can be granted and then given expertise
+  const fixedIds = { proficiency: new Set<string>(), expertise: new Set<string>() };
   const grants: ProficiencyGrantInput[] = [];
 
   for (const [index, entry] of raw.entries()) {
-    const { category, type, count, options } = (entry ?? {}) as Record<string, unknown>;
+    const { category, type, count, options, group, expertise } = (entry ?? {}) as Record<string, unknown>;
     const label = `${position}, proficiency ${index + 1}`;
 
     if (!isCategory(category)) {
@@ -73,14 +82,37 @@ export const parseProficiencyGrants = async (
       throw new AppError(`${label}: options must be this system's ${CATEGORY_NAMES[category]}`, 400);
     }
 
+    if (expertise !== undefined && typeof expertise !== 'boolean') {
+      throw new AppError(`${label}: expertise must be true or false`, 400);
+    }
+    if (expertise && !isExpertiseCategory(category)) {
+      throw new AppError(`${label}: expertise is for skill and tool grants only`, 400);
+    }
+    // Stored only when set
+    const extras = { ...(expertise && { expertise: true }) };
+
+    if (group !== undefined && group !== null) {
+      if (category !== 'tool' || type !== 'choice') {
+        throw new AppError(`${label}: only a tool choice can offer a tool group`, 400);
+      }
+      if (ids.length) throw new AppError(`${label}: offer either options or a tool group, not both`, 400);
+      const isGroup =
+        typeof group === 'string' &&
+        Types.ObjectId.isValid(group) &&
+        (await SystemListItem.exists({ _id: group, system: systemId, kind: 'tool-groups' }));
+      if (!isGroup) throw new AppError(`${label}: the group must be one of this system's tool groups`, 400);
+    }
+
     if (type === 'fixed') {
       if (!ids.length) throw new AppError(`${label}: a fixed grant needs at least one option`, 400);
-      const repeated = found.filter((option) => fixedIds.has(option._id.toString()));
+      const granted = fixedIds[expertise ? 'expertise' : 'proficiency'];
+      const repeated = found.filter((option) => granted.has(option._id.toString()));
       if (repeated.length) {
-        throw new AppError(`${label}: ${repeated.map((option) => `"${option.name}"`).join(', ')} is already granted`, 400);
+        const names = repeated.map((option) => `"${option.name}"`).join(', ');
+        throw new AppError(`${label}: ${expertise ? 'expertise in ' : ''}${names} is already granted`, 400);
       }
-      found.forEach((option) => fixedIds.add(option._id.toString()));
-      grants.push({ category, type, options: ids as string[] });
+      found.forEach((option) => granted.add(option._id.toString()));
+      grants.push({ category, type, options: ids as string[], ...extras });
     } else if (type === 'choice') {
       if (!Number.isInteger(count) || (count as number) < 1) {
         throw new AppError(`${label}: a choice needs a whole count of at least 1`, 400);
@@ -91,7 +123,14 @@ export const parseProficiencyGrants = async (
           400
         );
       }
-      grants.push({ category, type, count: count as number, options: ids as string[] });
+      grants.push({
+        category,
+        type,
+        count: count as number,
+        options: ids as string[],
+        ...(group ? { group: group as string } : {}),
+        ...extras
+      });
     } else {
       throw new AppError(`${label}: type must be 'fixed' or 'choice'`, 400);
     }

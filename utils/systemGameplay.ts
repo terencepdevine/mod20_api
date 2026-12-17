@@ -1,6 +1,8 @@
-import { Types } from 'mongoose';
+import { ClientSession, Types } from 'mongoose';
+import { SystemMulticlassing } from '@mod20/types';
 
 const Ability = require('../models/abilityModel');
+const Role = require('../models/roleModel');
 const AppError = require('./appError');
 
 export const MAX_LEVEL_MIN = 1;
@@ -15,17 +17,68 @@ export const FIVE_E_MAX_LEVEL = 20;
 // A new system's max level
 export const DEFAULT_MAX_LEVEL = FIVE_E_MAX_LEVEL;
 
-export const isProficiencyBonusValue = (value: unknown): value is number =>
+// Multiclassing: on by default, with the 5e minimum ability score
+export const MULTICLASS_SCORE_MIN = 1;
+export const MULTICLASS_SCORE_MAX = 30;
+export const DEFAULT_MULTICLASSING: SystemMulticlassing = { enabled: true, minimumScore: 13 };
+
+export const isMulticlassScore = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= MULTICLASS_SCORE_MIN && (value as number) <= MULTICLASS_SCORE_MAX;
+
+export const isProficiencyBonusValue =(value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= PROFICIENCY_BONUS_MIN && (value as number) <= PROFICIENCY_BONUS_MAX;
 
 /**
- * Fits a proficiency bonus progression to maxLevel: extra levels repeat the
- * last value, levels past maxLevel are dropped.
+ * Fits per-level values to maxLevel: extra levels repeat the last value (or
+ * `empty` when there is none), levels past maxLevel are dropped.
  */
-export const fitProficiencyBonus = (values: number[], maxLevel: number): number[] =>
+export const fitToLevels = <T>(values: T[], maxLevel: number, empty: T): T[] =>
   values.length >= maxLevel
     ? values.slice(0, maxLevel)
-    : [...values, ...Array(maxLevel - values.length).fill(values[values.length - 1] ?? 2)];
+    : [...values, ...Array(maxLevel - values.length).fill(values[values.length - 1] ?? empty)];
+
+/**
+ * Fits a proficiency bonus progression to maxLevel (see fitToLevels)
+ */
+export const fitProficiencyBonus = (values: number[], maxLevel: number): number[] =>
+  fitToLevels(values, maxLevel, 2);
+
+/**
+ * Fits every role's class table column values in a system to a new max level
+ * (see fitToLevels; a column with no values gets "" at every level).
+ * Trimming drops values and never blocks a max level change.
+ */
+export const fitRoleColumns = async (
+  systemId: Types.ObjectId,
+  maxLevel: number,
+  session?: ClientSession
+): Promise<void> => {
+  const roles: Array<{ _id: Types.ObjectId; columns: Array<{ values: string[] }> }> = await Role.find(
+    { system: systemId, 'columns.0': { $exists: true } },
+    'columns',
+    { skipPopulation: true, session }
+  ).lean();
+
+  const updates = roles
+    .map((role) => {
+      const fitted = Object.fromEntries(
+        role.columns
+          .map((column, index) => [index, fitToLevels(column.values, maxLevel, '')] as const)
+          .filter(([index, values]) => values.length !== role.columns[index].values.length)
+          .map(([index, values]) => [`columns.${index}.values`, values])
+      );
+      return { role, fitted };
+    })
+    .filter(({ fitted }) => Object.keys(fitted).length);
+
+  if (!updates.length) return;
+  await Role.bulkWrite(
+    updates.map(({ role, fitted }) => ({
+      updateOne: { filter: { _id: role._id }, update: { $set: fitted } }
+    })),
+    { session }
+  );
+};
 
 /**
  * The 5e proficiency bonus for every level up to maxLevel: 2 + floor((level -
@@ -41,12 +94,46 @@ export interface GameplaySettings {
   maxLevel: number;
   proficiencyBonus: number[];
   hitPointAbility?: Types.ObjectId | null;
+  multiclassing: SystemMulticlassing;
 }
 
 interface StoredGameplaySettings {
   maxLevel?: number;
   proficiencyBonus?: number[];
+  multiclassing?: Partial<SystemMulticlassing>;
 }
+
+/**
+ * Validates multiclassing settings sent in an update and returns them merged
+ * over the stored ones: enabled is true or false, minimumScore a whole number
+ * from 1 to 30
+ */
+const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> = {}): SystemMulticlassing => {
+  const settings: SystemMulticlassing = {
+    enabled: stored.enabled ?? DEFAULT_MULTICLASSING.enabled,
+    minimumScore: stored.minimumScore ?? DEFAULT_MULTICLASSING.minimumScore
+  };
+  if (raw === undefined) return settings;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new AppError('multiclassing must be { enabled, minimumScore }', 400);
+  }
+
+  const { enabled, minimumScore } = raw as Record<string, unknown>;
+  if (enabled !== undefined) {
+    if (typeof enabled !== 'boolean') throw new AppError('multiclassing.enabled must be true or false', 400);
+    settings.enabled = enabled;
+  }
+  if (minimumScore !== undefined) {
+    if (!isMulticlassScore(minimumScore)) {
+      throw new AppError(
+        `multiclassing.minimumScore must be a whole number from ${MULTICLASS_SCORE_MIN} to ${MULTICLASS_SCORE_MAX}`,
+        400
+      );
+    }
+    settings.minimumScore = minimumScore;
+  }
+  return settings;
+};
 
 /**
  * Validates the gameplay settings in a system create or update request and
@@ -56,6 +143,8 @@ interface StoredGameplaySettings {
  *   and maxLevel changes, the stored progression is padded or trimmed.
  * - hitPointAbility: null, or an ability of this system. Only read when
  *   `systemId` is given (a new system has no abilities yet; seeding sets it).
+ * - multiclassing: { enabled, minimumScore }, either left out to keep it
+ *   (see parseMulticlassing)
  */
 export const parseGameplaySettings = async (
   raw: unknown,
@@ -93,7 +182,11 @@ export const parseGameplaySettings = async (
       : defaultProficiencyBonus(maxLevel);
   }
 
-  const settings: GameplaySettings = { maxLevel, proficiencyBonus };
+  const settings: GameplaySettings = {
+    maxLevel,
+    proficiencyBonus,
+    multiclassing: parseMulticlassing(input.multiclassing, stored.multiclassing)
+  };
 
   if (systemId && input.hitPointAbility !== undefined) {
     const id = input.hitPointAbility;

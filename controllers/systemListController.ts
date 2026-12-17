@@ -2,7 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
 import { SystemListItemInput, SystemListKind } from '@mod20/types';
 import { findSystemId } from '../utils/systemScope';
-import { isSystemListKind, SYSTEM_LIST_KINDS_WITH_DEFAULT } from '../utils/systemListKinds';
+import {
+  isSystemListKind,
+  SYSTEM_LIST_GROUP_KINDS,
+  SYSTEM_LIST_KINDS_WITH_DEFAULT
+} from '../utils/systemListKinds';
 import { toSlug } from '../utils/slug';
 import { findListItemsInUse } from '../utils/systemListRefs';
 import { hasRichText } from '../utils/richText';
@@ -19,6 +23,7 @@ interface ParsedItem {
   slug: string;
   description?: string;
   isDefault: boolean;
+  group?: string;
   order: number;
 }
 
@@ -33,7 +38,8 @@ const findListItems = (systemId: Types.ObjectId, kind: SystemListKind) =>
 
 /**
  * Validates a SystemListInput body. Order comes from each item's position.
- * Kinds with a default allow isDefault on at most one item.
+ * Kinds with a default allow isDefault on at most one item. Kinds with groups
+ * allow a group id on any item (checked against the system by checkGroups).
  */
 const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const items = (body as { items?: unknown })?.items;
@@ -44,10 +50,11 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const namesBySlug = new Map<string, string>();
   const ids = new Set<string>();
   const allowsDefault = SYSTEM_LIST_KINDS_WITH_DEFAULT.includes(kind);
+  const groupKind = SYSTEM_LIST_GROUP_KINDS[kind];
   let defaultName: string | null = null;
 
   return items.map((raw: unknown, order: number) => {
-    const { id, name, description, isDefault } = (raw ?? {}) as Partial<SystemListItemInput>;
+    const { id, name, description, isDefault, group } = (raw ?? {}) as Partial<SystemListItemInput>;
     const position = `Item ${order + 1}`;
 
     if (isDefault !== undefined && typeof isDefault !== 'boolean') {
@@ -89,6 +96,13 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       throw new AppError(`${position} has an invalid description`, 400);
     }
 
+    if (group !== undefined) {
+      if (!groupKind) throw new AppError(`The ${kind} list has no groups`, 400);
+      if (typeof group !== 'string' || !Types.ObjectId.isValid(group)) {
+        throw new AppError(`${position} has an invalid group`, 400);
+      }
+    }
+
     // Descriptions are rich text; an empty editor ("<p></p>") means none
     const hasDescription = hasRichText(description);
 
@@ -98,9 +112,25 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       slug,
       description: hasDescription ? description!.trim() : undefined,
       isDefault: isDefault === true,
+      group,
       order
     };
   });
+};
+
+/**
+ * Throws a 400 unless every item's group is in the system's group list for
+ * the kind (tool-groups for tools)
+ */
+const checkGroups = async (systemId: Types.ObjectId, kind: SystemListKind, items: ParsedItem[]) => {
+  const groupKind = SYSTEM_LIST_GROUP_KINDS[kind];
+  const groupIds = [...new Set(items.map((item) => item.group).filter(Boolean))];
+  if (!groupKind || !groupIds.length) return;
+
+  const found = await SystemListItem.countDocuments({ _id: { $in: groupIds }, system: systemId, kind: groupKind });
+  if (found !== groupIds.length) {
+    throw new AppError(`Groups must be items of this system's ${groupKind}`, 400);
+  }
 };
 
 /**
@@ -146,17 +176,19 @@ const replaceList = async (
     );
   }
 
-  // Optional fields are stored only when set: a description with text, and
-  // isDefault only as true
+  // Optional fields are stored only when set: a description with text,
+  // isDefault only as true, and a group
   for (const item of items) {
-    const { id, description, isDefault, ...fields } = item;
+    const { id, description, isDefault, group, ...fields } = item;
     const optional = {
       ...(description && { description }),
-      ...(isDefault && { isDefault })
+      ...(isDefault && { isDefault }),
+      ...(group && { group })
     };
     const unset = {
       ...(!description && { description: '' }),
-      ...(!isDefault && { isDefault: '' })
+      ...(!isDefault && { isDefault: '' }),
+      ...(!group && { group: '' })
     };
     if (id) {
       await SystemListItem.updateOne(
@@ -192,6 +224,7 @@ exports.saveSystemList = catchAsync(
     const kind = getKind(req);
     const systemId = await findSystemId(req);
     const items = parseItems(kind, req.body);
+    await checkGroups(systemId, kind, items);
 
     const session = await mongoose.startSession();
     try {

@@ -10,8 +10,9 @@ const OPTION_MODELS: Record<ProficiencyCategory, 'Skill' | 'SystemListItem'> = {
 };
 
 // A grant (ProficiencyGrant in @mod20/types). Options populate from the model
-// for the grant's category. Full validation (options from the owner's system,
-// count rules) is done by parseProficiencyGrants before saving.
+// for the grant's category; the group is a tool-groups list item. Full
+// validation (options and group from the owner's system, count rules,
+// expertise categories) is done by parseProficiencyGrants before saving.
 const proficiencyGrantSchema = new Schema(
   {
     category: { type: String, required: true, enum: Object.keys(OPTION_MODELS) },
@@ -29,7 +30,11 @@ const proficiencyGrantSchema = new Schema(
         }
       ],
       default: []
-    }
+    },
+    // Tool choices only: a tool-groups list item offered instead of options
+    group: { type: Schema.Types.ObjectId, ref: 'SystemListItem' },
+    // Skill and tool grants only; stored only as true
+    expertise: { type: Boolean }
   },
   { _id: false }
 );

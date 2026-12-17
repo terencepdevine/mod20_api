@@ -1,5 +1,14 @@
 import mongoose, { Schema, Types } from 'mongoose';
-import { FeatureEntityType, FeatureType } from '@mod20/types';
+import { FeatureEntityType, FeatureType, ProficiencyGrant, ScalingAmount, TraitRecharge } from '@mod20/types';
+import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
+import { scalingAmountSchema } from './schemas/scalingAmountSchema';
+import {
+  CHOICE_NAME_MAX_LENGTH,
+  MAX_CHOICE_OPTIONS,
+  MAX_FEATURE_CHOICES,
+  PREREQUISITE_MAX_LENGTH,
+  RECHARGES
+} from '../utils/featureInput';
 
 const FEATURE_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole', 'Race'];
 // Owners whose features are gained at a level
@@ -12,10 +21,65 @@ const LEVELLED_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole'];
  * In the database the references are ObjectIds.
  */
 export interface FeatureDocument
-  extends Omit<FeatureType, 'id' | 'entity' | 'system' | 'createdAt' | 'updatedAt'> {
+  extends Omit<
+    FeatureType,
+    'id' | 'entity' | 'system' | 'uses' | 'proficiencies' | 'improves' | 'choices' | 'createdAt' | 'updatedAt'
+  > {
   entity: Types.ObjectId;
   system: Types.ObjectId;
+  uses?: {
+    amount: ScalingAmount<Types.ObjectId>;
+    recharge: TraitRecharge;
+    shortRestRegain?: ScalingAmount<Types.ObjectId>;
+  };
+  proficiencies: ProficiencyGrant<Types.ObjectId>[];
+  improves?: Types.ObjectId;
+  choices: Array<{
+    _id: Types.ObjectId;
+    name: string;
+    count: ScalingAmount<Types.ObjectId>;
+    options: Array<{ _id: Types.ObjectId; name: string; description?: string; minLevel?: number; prerequisite?: string }>;
+  }>;
 }
+
+// Choices a feature offers (FeatureChoice in @mod20/types). Choices and
+// options keep their _id, sent as `id`, so a character can record its pick.
+// parseFeatureInput checks names, counts and levels.
+const virtualIds = { toJSON: { virtuals: true }, toObject: { virtuals: true } };
+const featureChoiceOptionSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: CHOICE_NAME_MAX_LENGTH },
+    description: { type: String, trim: true },
+    minLevel: { type: Number, min: 1 },
+    prerequisite: { type: String, trim: true, maxlength: PREREQUISITE_MAX_LENGTH }
+  },
+  virtualIds
+);
+const featureChoiceSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: CHOICE_NAME_MAX_LENGTH },
+    count: { type: scalingAmountSchema, required: true },
+    options: {
+      type: [featureChoiceOptionSchema],
+      validate: {
+        validator: (options: unknown[]) => options.length >= 1 && options.length <= MAX_CHOICE_OPTIONS,
+        message: `A choice needs 1 to ${MAX_CHOICE_OPTIONS} options`
+      }
+    }
+  },
+  virtualIds
+);
+
+// How often a feature can be used (FeatureUses in @mod20/types), checked by
+// parseFeatureInput: amounts from the owner's system and columns
+const featureUsesSchema = new Schema(
+  {
+    amount: { type: scalingAmountSchema, required: true },
+    recharge: { type: String, required: true, enum: RECHARGES },
+    shortRestRegain: scalingAmountSchema
+  },
+  { _id: false }
+);
 
 const featureSchema = new Schema<FeatureDocument>(
   {
@@ -62,6 +126,26 @@ const featureSchema = new Schema<FeatureDocument>(
     order: {
       type: Number,
       default: 0
+    },
+    uses: featureUsesSchema,
+    // An earlier feature of the same owner, at a lower level (checked by the
+    // feature controller). Cleared when that feature is deleted.
+    improves: {
+      type: Schema.Types.ObjectId,
+      ref: 'Feature'
+    },
+    // Whether the name appears in the class table's Features column
+    showInTable: {
+      type: Boolean,
+      default: true
+    },
+    choices: {
+      type: [featureChoiceSchema],
+      default: [],
+      validate: {
+        validator: (choices: unknown[]) => choices.length <= MAX_FEATURE_CHOICES,
+        message: `A feature can offer at most ${MAX_FEATURE_CHOICES} choices`
+      }
     }
   },
   {
@@ -77,6 +161,22 @@ const featureSchema = new Schema<FeatureDocument>(
     }
   }
 );
+
+// Proficiencies or expertise the feature grants (ProficiencyGrant), checked
+// by parseFeatureInput
+addProficiencyGrants(featureSchema, 'proficiencies');
+
+// Populated shape must match FeatureType in @mod20/types
+featureSchema.pre(/^find/, function (this: any, next: () => void) {
+  if (this.options.skipPopulation) return next();
+  this.populate({
+    path: 'uses.amount.ability uses.shortRestRegain.ability choices.count.ability',
+    select: 'name abbr description'
+  })
+    // Skills or list items, by each grant's category, and tool groups
+    .populate({ path: 'proficiencies.options proficiencies.group', select: 'name description' });
+  next();
+});
 
 // Role/race pages list an entity's features in level order
 featureSchema.index({ entity: 1, entityType: 1, level: 1, order: 1 });

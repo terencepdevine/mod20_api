@@ -2,8 +2,12 @@ import mongoose, { Schema } from 'mongoose';
 import { SystemType } from '@mod20/types/src/SystemType';
 import {
   DEFAULT_MAX_LEVEL,
+  DEFAULT_MULTICLASSING,
   defaultProficiencyBonus,
+  isMulticlassScore,
   isProficiencyBonusValue,
+  MULTICLASS_SCORE_MAX,
+  MULTICLASS_SCORE_MIN,
   MAX_LEVEL_MAX,
   MAX_LEVEL_MIN,
   PROFICIENCY_BONUS_MAX,
@@ -50,6 +54,21 @@ const systemGameplaySchema = new Schema({
     type: Schema.Types.ObjectId,
     ref: 'Ability',
     default: null
+  },
+  // Multiclassing rules (SystemMulticlassing), checked by parseGameplaySettings
+  multiclassing: {
+    type: new Schema({
+      enabled: { type: Boolean, default: DEFAULT_MULTICLASSING.enabled },
+      minimumScore: {
+        type: Number,
+        default: DEFAULT_MULTICLASSING.minimumScore,
+        validate: {
+          validator: isMulticlassScore,
+          message: `The multiclassing minimum score must be a whole number from ${MULTICLASS_SCORE_MIN} to ${MULTICLASS_SCORE_MAX}`
+        }
+      }
+    }, { _id: false }),
+    default: () => ({})
   },
   abilities: [{
     type: Schema.Types.ObjectId,
