@@ -1,5 +1,9 @@
 import mongoose, { Schema, Types } from 'mongoose';
-import { FeatureType } from '@mod20/types';
+import { FeatureEntityType, FeatureType } from '@mod20/types';
+
+const FEATURE_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole', 'Race'];
+// Owners whose features are gained at a level
+const LEVELLED_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole'];
 
 /**
  * A feature granted by an entity (a role's level-gated features, a race's traits, ...).
@@ -32,10 +36,10 @@ const featureSchema = new Schema<FeatureDocument>(
         validator: Number.isInteger,
         message: 'Feature level must be a whole number'
       },
-      // Role features are gained at a level. Race traits etc. have no level.
+      // Role and subrole features are gained at a level. Race traits etc. have no level.
       required: [
         function(this: FeatureDocument) {
-          return this.entityType === 'Role';
+          return LEVELLED_ENTITY_TYPES.includes(this.entityType);
         },
         'Role features must have a level'
       ]
@@ -48,7 +52,7 @@ const featureSchema = new Schema<FeatureDocument>(
     entityType: {
       type: String,
       required: [true, 'Entity type is required'],
-      enum: ['Role', 'Race']
+      enum: FEATURE_ENTITY_TYPES
     },
     system: {
       type: Schema.Types.ObjectId,

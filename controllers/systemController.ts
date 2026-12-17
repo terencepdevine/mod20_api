@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { Types } from 'mongoose';
 
 // Models
 const System = require('../models/systemModel');
@@ -17,7 +18,9 @@ const Track = require('../models/trackModel');
 import { seedSystemLists } from '../utils/seedSystemLists';
 import { seedAbilitiesAndSkills } from '../utils/seedAbilitiesAndSkills';
 import { deleteSystemMedia } from '../utils/mediaFiles';
-import { parseSystemLabels } from '../utils/systemLabels';
+import { getPluralLabel, parseSystemLabels } from '../utils/systemLabels';
+import { parseGameplaySettings } from '../utils/systemGameplay';
+import { assertNothingAboveLevel } from '../utils/levelLimits';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 const factory = require('./handlerFactory');
@@ -107,11 +110,16 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   if (!systemData.gameplay) systemData.gameplay = {};
   if (!systemData.guide) systemData.guide = {};
 
+  // Max level and proficiency bonus; the hit point ability is seeded below
+  const gameplaySettings = await parseGameplaySettings(gameplay, {});
+
   // Merge gameplay data if provided
   if (gameplay) {
     systemData.gameplay = {
       ...systemData.gameplay,
       ...gameplay,
+      ...gameplaySettings,
+      hitPointAbility: null, // seeded with the abilities
       // Abilities and skills are seeded below and edited through their own
       // endpoints; languages are created below
       abilities: [],
@@ -186,6 +194,15 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
       ...systemUpdates.gameplay
     };
   }
+
+  // Max level, proficiency bonus and hit point ability. The bonus follows a
+  // max level change unless one is sent.
+  const gameplaySettings = await parseGameplaySettings(gameplay, existingSystem.gameplay ?? {}, existingSystem._id);
+  // Lowering the max level is refused while anything sits above it
+  if (gameplaySettings.maxLevel < (existingSystem.gameplay?.maxLevel ?? gameplaySettings.maxLevel)) {
+    await assertNothingAboveLevel(existingSystem._id, gameplaySettings.maxLevel);
+  }
+  Object.assign(systemUpdates.gameplay, gameplaySettings);
 
   // Handle guide updates
   if (guide) {
@@ -295,7 +312,7 @@ exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: Next
 
 exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const system = await System.findOne({ slug: req.params.systemSlug }).select(
-    'name character slug id'
+    'name character slug id labels'
   );
 
   if (!system) {
@@ -332,7 +349,7 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
       children: []
     },
     {
-      name: 'Roles',
+      name: getPluralLabel(system.labels, 'role'),
       slug: 'roles',
       children: system.character.roles.map((role: any) => ({
         name: role.name,
@@ -340,7 +357,7 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
       }))
     },
     {
-      name: 'Races',
+      name: getPluralLabel(system.labels, 'race'),
       slug: 'races',
       children: racesWithVariants
     },

@@ -1,6 +1,16 @@
 import mongoose, { Schema } from 'mongoose';
 import { SystemType } from '@mod20/types/src/SystemType';
+import {
+  DEFAULT_MAX_LEVEL,
+  defaultProficiencyBonus,
+  isProficiencyBonusValue,
+  MAX_LEVEL_MAX,
+  MAX_LEVEL_MIN,
+  PROFICIENCY_BONUS_MAX,
+  PROFICIENCY_BONUS_MIN
+} from '../utils/systemGameplay';
 const setSlug = require('../utils/setSlug');
+const AppError = require('../utils/appError');
 
 // Mongoose document type extends SystemType but with Date instead of string for timestamps
 interface SystemDocument extends Omit<SystemType, 'createdAt' | 'updatedAt'> {
@@ -20,9 +30,26 @@ const systemIntroductionSchema = new Schema({
 const systemGameplaySchema = new Schema({
   maxLevel: {
     type: Number,
-    default: 20,
-    min: [1, 'Max level must be at least 1'],
-    max: [100, 'Max level must be 100 or less']
+    default: DEFAULT_MAX_LEVEL,
+    min: [MAX_LEVEL_MIN, `Max level must be at least ${MAX_LEVEL_MIN}`],
+    max: [MAX_LEVEL_MAX, `Max level must be ${MAX_LEVEL_MAX} or less`]
+  },
+  // One bonus per level (length maxLevel, checked below); the 5e progression by default
+  proficiencyBonus: {
+    type: [Number],
+    default: function (this: { maxLevel?: number }) {
+      return defaultProficiencyBonus(this.maxLevel);
+    },
+    validate: {
+      validator: (values: number[]) => values.every(isProficiencyBonusValue),
+      message: `Proficiency bonuses must be whole numbers from ${PROFICIENCY_BONUS_MIN} to ${PROFICIENCY_BONUS_MAX}`
+    }
+  },
+  // The ability whose modifier adds to hit points (seeded to Constitution)
+  hitPointAbility: {
+    type: Schema.Types.ObjectId,
+    ref: 'Ability',
+    default: null
   },
   abilities: [{
     type: Schema.Types.ObjectId,
@@ -37,6 +64,13 @@ const systemGameplaySchema = new Schema({
     ref: 'Language'
   }]
 }, { _id: false });
+
+// On save; updates are fitted to maxLevel by parseGameplaySettings
+systemGameplaySchema.pre('validate', function (this: { maxLevel: number; proficiencyBonus: number[] }) {
+  if (this.proficiencyBonus.length !== this.maxLevel) {
+    throw new AppError(`proficiencyBonus must have one value per level (${this.maxLevel})`, 400);
+  }
+});
 
 // What a system calls one kind of entity (SystemEntityLabel)
 const entityLabelSchema = new Schema({
@@ -70,7 +104,11 @@ const systemSchema = new Schema<SystemDocument>(
     // the client falls back to its defaults. Normalised by parseSystemLabels.
     labels: {
       type: new Schema(
-        { race: { type: entityLabelSchema } },
+        {
+          race: { type: entityLabelSchema },
+          role: { type: entityLabelSchema },
+          subrole: { type: entityLabelSchema }
+        },
         { _id: false }
       )
     },
@@ -145,6 +183,9 @@ systemSchema.pre(/^find/, function(this: any, next: () => void) {
     path: 'gameplay.skills',
     select: 'name description relatedAbility system order',
     options: { sort: { order: 1 } }
+  }).populate({
+    path: 'gameplay.hitPointAbility',
+    select: 'name description abbr system order'
   }).populate({
     path: 'gameplay.languages',
     select: 'name description order',

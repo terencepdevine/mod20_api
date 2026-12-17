@@ -1,5 +1,7 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
-import { RoleFields } from '@mod20/types';
+import { PrimaryAbilityMode, ProficiencyGrant, RoleFields } from '@mod20/types';
+import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
+import { MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES, ROLE_HIT_DICE } from '../utils/roleInput';
 const setSlug = require('../utils/setSlug');
 
 // Stored shape: shared scalar fields plus ObjectId references.
@@ -7,9 +9,9 @@ const setSlug = require('../utils/setSlug');
 interface RoleDocument extends RoleFields {
   slug: string;
   system: Types.ObjectId;
-  primaryAbility: Types.ObjectId | null;
+  primaryAbilities: { abilities: Types.ObjectId[]; mode: PrimaryAbilityMode };
   savingThrows: Types.ObjectId[];
-  skills: Types.ObjectId[];
+  proficiencies: ProficiencyGrant<Types.ObjectId>[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -20,25 +22,40 @@ const roleSchema = new Schema<RoleDocument>(
       type: String,
       required: [true, 'A role must have a name'],
       trim: true,
-      maxlength: [40, 'A role name must have less or equal then 40 characters'],
-      minlength: [4, 'A role name must have more or equal then 10 characters']
+      minlength: [2, 'A role name must have at least 2 characters'],
+      maxlength: [40, 'A role name must have 40 characters or fewer']
     },
     slug: {
-      type: String
+      type: String,
+      required: [true, 'A role must have a slug'],
+      lowercase: true
     },
+    // Rich text HTML, no length limit (like Race)
     introduction: {
       type: String,
-      trim: true,
-      maxlength: [500, 'Introduction text must have less than 500 characters']
+      trim: true
     },
-    primaryAbility: {
-      type: Schema.Types.ObjectId,
-      ref: 'Ability',
-      default: null,
-      set: function(v: any) {
-        // Convert empty strings to null to prevent casting errors
-        return v === '' || v === undefined ? null : v;
-      }
+    // "Strength or Dexterity" (any) or "Dexterity and Wisdom" (all). Saved
+    // roles have 1 to 3 (parseRoleInput); migrated ones without may have none.
+    primaryAbilities: {
+      type: new Schema(
+        {
+          abilities: {
+            type: [{ type: Schema.Types.ObjectId, ref: 'Ability' }],
+            validate: {
+              validator: (abilities: Types.ObjectId[]) => abilities.length <= MAX_PRIMARY_ABILITIES,
+              message: `A role can have at most ${MAX_PRIMARY_ABILITIES} primary abilities`
+            }
+          },
+          mode: {
+            type: String,
+            enum: { values: PRIMARY_ABILITY_MODES, message: 'Primary ability mode must be "all" or "any"' },
+            default: 'any'
+          }
+        },
+        { _id: false }
+      ),
+      default: () => ({ abilities: [], mode: 'any' })
     },
     savingThrows: [
       {
@@ -47,21 +64,13 @@ const roleSchema = new Schema<RoleDocument>(
         required: true
       }
     ],
-    skills: [
-      {
-        type: Schema.Types.ObjectId,
-        ref: 'Skill',
-        required: true
-      }
-    ],
-    hp_dice: {
+    hitDie: {
       type: Number,
       required: true,
       default: 8,
       enum: {
-        values: [4, 6, 8, 10, 12],
-        message:
-          'hp_dice must be one of the following values: 4, 6, 8, 10, or 12'
+        values: ROLE_HIT_DICE,
+        message: `hitDie must be one of ${ROLE_HIT_DICE.join(', ')}`
       }
     },
     system: {
@@ -112,24 +121,23 @@ const roleSchema = new Schema<RoleDocument>(
         }
       ],
       default: []
-    },
-    createdAt: {
-      type: Date,
-      default: Date.now
-    },
-    updatedAt: {
-      type: Date,
-      default: Date.now
     }
   },
   {
+    // createdAt and updatedAt, kept by Mongoose on create and update
+    timestamps: true,
     toJSON: { virtuals: true },
     toObject: { virtuals: true }
   }
 );
 
-// Add compound unique index for name + system
-roleSchema.index({ name: 1, system: 1 }, { unique: true });
+// Slugs are unique within a system: every lookup is by { slug, system }
+roleSchema.index({ slug: 1, system: 1 }, { unique: true });
+// Lookups by name, not unique (names that slugify alike clash on the slug)
+roleSchema.index({ name: 1, system: 1 });
+
+// Skill, weapon, armor and tool proficiencies (ProficiencyGrant), validated by parseRoleInput
+addProficiencyGrants(roleSchema, 'proficiencies');
 
 // Virtual populate for features (features are stored in separate collection)
 roleSchema.virtual('features', {
@@ -146,9 +154,9 @@ roleSchema.pre('findOneAndUpdate', setSlug);
 roleSchema.pre(/^find/, function(this: any, next: () => void) {
   if (this.options.skipPopulation) return next();
 
-  this.populate({ path: 'primaryAbility', select: 'name abbr description' })
+  this.populate({ path: 'primaryAbilities.abilities', select: 'name abbr description' })
     .populate({ path: 'savingThrows', select: 'name abbr description' })
-    .populate({ path: 'skills', select: 'name description relatedAbility' });
+    .populate({ path: 'proficiencies.options', select: 'name description' });
 
   // Only populate features if explicitly requested (prevents timeout when loading systems list)
   // Features will be populated when directly querying a single role

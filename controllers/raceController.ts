@@ -10,6 +10,7 @@ import {
 } from '@mod20/types';
 import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { assertSystemListItem, assertSystemListItems, findSystemListItemId } from '../utils/systemListRefs';
+import { parseCharacterSheets, parseOrderedImages } from '../utils/mediaInput';
 import { parseProficiencyGrants } from '../utils/proficiencyGrants';
 import { hasRichText } from '../utils/richText';
 import { findMovementProblem } from '../utils/raceMovement';
@@ -611,6 +612,12 @@ exports.createRace = catchAsync(
       await assertSystemListItems(systemId, 'sizes', req.body.size?.options, 'Size options');
     }
 
+    // Gallery images and character sheets, sorted by position (as on update)
+    if (req.body.images !== undefined) req.body.images = parseOrderedImages(req.body.images);
+    if (req.body.characterSheets !== undefined) {
+      req.body.characterSheets = parseCharacterSheets(req.body.characterSheets);
+    }
+
     const newRace = await Race.create({ ...req.body, system: systemId });
 
     // Add the race to the SystemCharacter's races array
@@ -637,39 +644,10 @@ exports.createRace = catchAsync(
 
 exports.updateRace = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    // Handle ordered image structure updates (from MediaLibrary)
-    if (req.body.images && Array.isArray(req.body.images)) {
-      // Validate the ordered images structure
-      const isValidStructure = req.body.images.every((img: any) =>
-        img && typeof img.imageId === 'string' && typeof img.orderby === 'number'
-      );
-
-      if (!isValidStructure) {
-        return next(new AppError('Invalid images structure. Expected array of {imageId: string, orderby: number}', 400));
-      }
-
-      // Ensure we don't exceed 9 images
-      if (req.body.images.length > 9) {
-        return next(new AppError('Cannot have more than 9 images', 400));
-      }
-
-      // Sort by orderby to maintain consistency
-      req.body.images = req.body.images.sort((a: any, b: any) => a.orderby - b.orderby);
-    }
-
-    // Handle ordered character sheets structure updates (from drag and drop reordering)
-    if (req.body.characterSheets && Array.isArray(req.body.characterSheets)) {
-      // Validate the ordered character sheets structure
-      const isValidStructure = req.body.characterSheets.every((sheet: any) =>
-        sheet && typeof sheet.name === 'string' && typeof sheet.fileId === 'string' && typeof sheet.orderby === 'number'
-      );
-
-      if (!isValidStructure) {
-        return next(new AppError('Invalid character sheets structure. Expected array of {name: string, fileId: string, orderby: number}', 400));
-      }
-
-      // Sort by orderby to maintain consistency
-      req.body.characterSheets = req.body.characterSheets.sort((a: any, b: any) => a.orderby - b.orderby);
+    // Gallery images and character sheets, sorted by position
+    if (req.body.images !== undefined) req.body.images = parseOrderedImages(req.body.images);
+    if (req.body.characterSheets !== undefined) {
+      req.body.characterSheets = parseCharacterSheets(req.body.characterSheets);
     }
 
     // Ability score bonuses are retired from races (they belong to a future Background)
