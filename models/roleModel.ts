@@ -1,7 +1,8 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
 import { PrimaryAbilityMode, ProficiencyGrant, RoleColumnFormat, RoleFields } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
-import { MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES, ROLE_HIT_DICE } from '../utils/roleInput';
+import { startingEquipmentItemPath, startingEquipmentSchema } from './schemas/startingEquipmentSchema';
+import { DEFAULT_SUBROLE_LEVEL, MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES, ROLE_HIT_DICE } from '../utils/roleInput';
 import { MAX_ROLE_COLUMNS, ROLE_COLUMN_FORMATS, ROLE_COLUMN_NAME_MAX_LENGTH } from '../utils/roleColumns';
 const setSlug = require('../utils/setSlug');
 
@@ -17,6 +18,16 @@ interface RoleDocument extends RoleFields {
   multiclass: {
     prerequisites?: { abilities: Types.ObjectId[]; mode: PrimaryAbilityMode };
     proficiencies: ProficiencyGrant<Types.ObjectId>[];
+  };
+  subroleLevel: number;
+  startingEquipment?: {
+    options: Array<{
+      _id: Types.ObjectId;
+      label: string;
+      items: Array<{ item: Types.ObjectId; quantity: number }>;
+      money?: { amount: number; currency: Types.ObjectId };
+    }>;
+    note?: string;
   };
   createdAt: Date;
   updatedAt: Date;
@@ -118,6 +129,15 @@ const roleSchema = new Schema<RoleDocument>(
         message: `hitDie must be one of ${ROLE_HIT_DICE.join(', ')}`
       }
     },
+    // The level the subrole is chosen at, 1 to the system's max level
+    // (checked by parseRoleInput; lowering a max level below it is refused)
+    subroleLevel: {
+      type: Number,
+      required: true,
+      default: DEFAULT_SUBROLE_LEVEL,
+      min: [1, 'The subrole level must be at least 1'],
+      validate: { validator: Number.isInteger, message: 'The subrole level must be a whole number' }
+    },
     system: {
       type: Schema.Types.ObjectId,
       ref: 'System',
@@ -155,6 +175,8 @@ const roleSchema = new Schema<RoleDocument>(
         message: `A role can have at most ${MAX_ROLE_COLUMNS} columns`
       }
     },
+    // Options to choose from (StartingEquipment); absent when none
+    startingEquipment: startingEquipmentSchema,
     backgroundImageId: String,
     characterSheets: {
       type: [
@@ -201,6 +223,14 @@ roleSchema.virtual('features', {
   match: { entityType: 'Role' }
 });
 
+// The role's subroles (SubroleSummary), sorted by name. role is selected so
+// the virtual can match them; the summaries skip their own population.
+roleSchema.virtual('subroles', {
+  ref: 'Subrole',
+  localField: '_id',
+  foreignField: 'role'
+});
+
 roleSchema.pre('validate', setSlug);
 roleSchema.pre('findOneAndUpdate', setSlug);
 
@@ -214,6 +244,14 @@ roleSchema.pre(/^find/, function(this: any, next: () => void) {
   }).populate({
     path: 'proficiencies.options proficiencies.group multiclass.proficiencies.options multiclass.proficiencies.group',
     select: 'name description'
+  }).populate({
+    path: startingEquipmentItemPath('startingEquipment'),
+    select: 'name slug type',
+    options: { skipPopulation: true }
+  }).populate({
+    path: 'subroles',
+    select: 'name slug introduction role',
+    options: { sort: { name: 1 }, skipPopulation: true }
   });
 
   // Only populate features if explicitly requested (prevents timeout when loading systems list)

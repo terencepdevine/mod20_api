@@ -1,11 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
-import { SystemListItemInput, SystemListKind } from '@mod20/types';
+import { SystemListItemInput, SystemListKind, SystemListLinkField } from '@mod20/types';
 import { findSystemId } from '../utils/systemScope';
 import {
   isSystemListKind,
-  SYSTEM_LIST_GROUP_KINDS,
-  SYSTEM_LIST_KINDS_WITH_DEFAULT
+  SYSTEM_LIST_KINDS_WITH_DEFAULT,
+  SYSTEM_LIST_LINK_FIELDS,
+  SYSTEM_LIST_LINKS
 } from '../utils/systemListKinds';
 import { toSlug } from '../utils/slug';
 import { findListItemsInUse } from '../utils/systemListRefs';
@@ -23,7 +24,7 @@ interface ParsedItem {
   slug: string;
   description?: string;
   isDefault: boolean;
-  group?: string;
+  link?: string; // The linked item's id, stored in the kind's SYSTEM_LIST_LINKS field
   order: number;
 }
 
@@ -38,8 +39,10 @@ const findListItems = (systemId: Types.ObjectId, kind: SystemListKind) =>
 
 /**
  * Validates a SystemListInput body. Order comes from each item's position.
- * Kinds with a default allow isDefault on at most one item. Kinds with groups
- * allow a group id on any item (checked against the system by checkGroups).
+ * Kinds with a default allow isDefault on at most one item. Kinds with a link
+ * (SYSTEM_LIST_LINKS) allow an id in the link's field on any item, such as a
+ * tool's group (checked against the system by checkLinks); other link fields
+ * are refused.
  */
 const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const items = (body as { items?: unknown })?.items;
@@ -50,11 +53,12 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const namesBySlug = new Map<string, string>();
   const ids = new Set<string>();
   const allowsDefault = SYSTEM_LIST_KINDS_WITH_DEFAULT.includes(kind);
-  const groupKind = SYSTEM_LIST_GROUP_KINDS[kind];
+  const linkField = SYSTEM_LIST_LINKS[kind]?.field;
   let defaultName: string | null = null;
 
   return items.map((raw: unknown, order: number) => {
-    const { id, name, description, isDefault, group } = (raw ?? {}) as Partial<SystemListItemInput>;
+    const input = (raw ?? {}) as Partial<SystemListItemInput>;
+    const { id, name, description, isDefault } = input;
     const position = `Item ${order + 1}`;
 
     if (isDefault !== undefined && typeof isDefault !== 'boolean') {
@@ -96,11 +100,11 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       throw new AppError(`${position} has an invalid description`, 400);
     }
 
-    if (group !== undefined) {
-      if (!groupKind) throw new AppError(`The ${kind} list has no groups`, 400);
-      if (typeof group !== 'string' || !Types.ObjectId.isValid(group)) {
-        throw new AppError(`${position} has an invalid group`, 400);
-      }
+    const otherLink = SYSTEM_LIST_LINK_FIELDS.find((field) => field !== linkField && input[field] !== undefined);
+    if (otherLink) throw new AppError(`The ${kind} list has no ${otherLink}`, 400);
+    const link = linkField && input[linkField];
+    if (link !== undefined && (typeof link !== 'string' || !Types.ObjectId.isValid(link))) {
+      throw new AppError(`${position} has an invalid ${linkField}`, 400);
     }
 
     // Descriptions are rich text; an empty editor ("<p></p>") means none
@@ -112,24 +116,24 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       slug,
       description: hasDescription ? description!.trim() : undefined,
       isDefault: isDefault === true,
-      group,
+      link: link || undefined,
       order
     };
   });
 };
 
 /**
- * Throws a 400 unless every item's group is in the system's group list for
- * the kind (tool-groups for tools)
+ * Throws a 400 unless every item's link is in the system's linked list for
+ * the kind (tool-groups for tools, weapon-categories for weapons, ...)
  */
-const checkGroups = async (systemId: Types.ObjectId, kind: SystemListKind, items: ParsedItem[]) => {
-  const groupKind = SYSTEM_LIST_GROUP_KINDS[kind];
-  const groupIds = [...new Set(items.map((item) => item.group).filter(Boolean))];
-  if (!groupKind || !groupIds.length) return;
+const checkLinks = async (systemId: Types.ObjectId, kind: SystemListKind, items: ParsedItem[]) => {
+  const link = SYSTEM_LIST_LINKS[kind];
+  const linkIds = [...new Set(items.map((item) => item.link).filter(Boolean))];
+  if (!link || !linkIds.length) return;
 
-  const found = await SystemListItem.countDocuments({ _id: { $in: groupIds }, system: systemId, kind: groupKind });
-  if (found !== groupIds.length) {
-    throw new AppError(`Groups must be items of this system's ${groupKind}`, 400);
+  const found = await SystemListItem.countDocuments({ _id: { $in: linkIds }, system: systemId, kind: link.kind });
+  if (found !== linkIds.length) {
+    throw new AppError(`Each ${link.field} must be an item of this system's ${link.kind}`, 400);
   }
 };
 
@@ -177,18 +181,19 @@ const replaceList = async (
   }
 
   // Optional fields are stored only when set: a description with text,
-  // isDefault only as true, and a group
+  // isDefault only as true, and the kind's link
+  const linkField: SystemListLinkField | undefined = SYSTEM_LIST_LINKS[kind]?.field;
   for (const item of items) {
-    const { id, description, isDefault, group, ...fields } = item;
+    const { id, description, isDefault, link, ...fields } = item;
     const optional = {
       ...(description && { description }),
       ...(isDefault && { isDefault }),
-      ...(group && { group })
+      ...(linkField && link && { [linkField]: link })
     };
     const unset = {
       ...(!description && { description: '' }),
       ...(!isDefault && { isDefault: '' }),
-      ...(!group && { group: '' })
+      ...(linkField && !link && { [linkField]: '' })
     };
     if (id) {
       await SystemListItem.updateOne(
@@ -224,7 +229,7 @@ exports.saveSystemList = catchAsync(
     const kind = getKind(req);
     const systemId = await findSystemId(req);
     const items = parseItems(kind, req.body);
-    await checkGroups(systemId, kind, items);
+    await checkLinks(systemId, kind, items);
 
     const session = await mongoose.startSession();
     try {

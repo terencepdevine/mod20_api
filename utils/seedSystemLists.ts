@@ -1,6 +1,6 @@
 import { ClientSession, Types } from 'mongoose';
 import { SystemListKind } from '@mod20/types';
-import { SYSTEM_LIST_DEFAULTS, SYSTEM_LIST_GROUP_KINDS, SYSTEM_LIST_KINDS } from './systemListKinds';
+import { SYSTEM_LIST_DEFAULTS, SYSTEM_LIST_LINKS, SYSTEM_LIST_KINDS } from './systemListKinds';
 import { toSlug } from './slug';
 
 const SystemListItem = require('../models/systemListItemModel');
@@ -8,9 +8,10 @@ const SystemListItem = require('../models/systemListItemModel');
 /**
  * Seeds a system's lists with the 5e defaults. Only kinds that have no items yet
  * are seeded, so it never overwrites a system's own lists and is safe to re-run.
- * Group kinds are seeded first (SYSTEM_LIST_KINDS order), so grouped defaults
- * link to the system's group of the same name; a default whose group the
- * system doesn't have is seeded without one. Returns the kinds that were seeded.
+ * Linked kinds are seeded first (SYSTEM_LIST_KINDS order), so defaults with a
+ * link (SYSTEM_LIST_LINKS: a tool's group, a weapon's category) point at the
+ * system's item of the same name; a default whose linked item the system
+ * doesn't have is seeded without the link. Returns the kinds that were seeded.
  */
 export const seedSystemLists = async (
   systemId: Types.ObjectId,
@@ -22,18 +23,18 @@ export const seedSystemLists = async (
     const hasItems = await SystemListItem.exists({ system: systemId, kind }).session(session ?? null);
     if (hasItems) continue;
 
-    const groupKind = SYSTEM_LIST_GROUP_KINDS[kind];
-    const groups: Array<{ _id: Types.ObjectId; slug: string }> = groupKind
-      ? await SystemListItem.find({ system: systemId, kind: groupKind }, '_id slug').session(session ?? null)
+    const link = SYSTEM_LIST_LINKS[kind];
+    const linked: Array<{ _id: Types.ObjectId; slug: string }> = link
+      ? await SystemListItem.find({ system: systemId, kind: link.kind }, '_id slug').session(session ?? null)
       : [];
-    const groupIds = new Map(groups.map((group) => [group.slug, group._id]));
+    const linkedIds = new Map(linked.map((item) => [item.slug, item._id]));
 
     await SystemListItem.insertMany(
-      SYSTEM_LIST_DEFAULTS[kind].map(({ group, ...item }, order) => {
-        const groupId = group && groupIds.get(toSlug(group));
+      SYSTEM_LIST_DEFAULTS[kind].map(({ link: linkName, ...item }, order) => {
+        const linkedId = link && linkName && linkedIds.get(toSlug(linkName));
         return {
           ...item,
-          ...(groupId && { group: groupId }),
+          ...(link && linkedId && { [link.field]: linkedId }),
           order,
           kind,
           system: systemId

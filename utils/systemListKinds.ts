@@ -1,23 +1,42 @@
-import { SystemListKind } from '@mod20/types';
+import { SystemListKind, SystemListLinkField } from '@mod20/types';
 
 interface SystemListDefault {
   name: string;
   description?: string;
   isDefault?: boolean; // Only in kinds listed in SYSTEM_LIST_KINDS_WITH_DEFAULT
-  group?: string; // tool-proficiencies only: the name of a tool-groups default
+  // Only in kinds with a SYSTEM_LIST_LINKS entry: the name of a default of
+  // the linked kind (Lute: Musical Instruments)
+  link?: string;
+}
+
+export interface SystemListLink {
+  field: SystemListLinkField; // Where the item stores the linked id
+  kind: SystemListKind; // The list the linked item comes from
 }
 
 /**
- * Kinds whose items can belong to a group, and the kind of the groups.
- * Tools: Lute is in Musical Instruments.
+ * Kinds whose items can link to an item of another list: a tool's group
+ * (Lute: Musical Instruments), and the category a weapon or armor
+ * proficiency covers (Martial Weapons: every Martial weapon). Each link is
+ * optional and stored in its own field.
  */
-export const SYSTEM_LIST_GROUP_KINDS: Partial<Record<SystemListKind, SystemListKind>> = {
-  'tool-proficiencies': 'tool-groups'
+export const SYSTEM_LIST_LINKS: Partial<Record<SystemListKind, SystemListLink>> = {
+  'weapon-proficiencies': { field: 'weaponCategory', kind: 'weapon-categories' },
+  'armor-proficiencies': { field: 'armorCategory', kind: 'armor-categories' },
+  'tool-proficiencies': { field: 'group', kind: 'tool-groups' }
 };
+
+export const SYSTEM_LIST_LINK_FIELDS: readonly SystemListLinkField[] = ['group', 'weaponCategory', 'armorCategory'];
 
 const ARTISANS_TOOLS = "Artisan's Tools";
 const GAMING_SETS = 'Gaming Sets';
 const MUSICAL_INSTRUMENTS = 'Musical Instruments';
+const SIMPLE = 'Simple';
+const MARTIAL = 'Martial';
+const LIGHT_ARMOR = 'Light Armor';
+const MEDIUM_ARMOR = 'Medium Armor';
+const HEAVY_ARMOR = 'Heavy Armor';
+const SHIELD = 'Shield';
 
 /**
  * Kinds whose list can mark one item as the default. Movement types: the
@@ -175,36 +194,162 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
         '<p>You are incapacitated, can\'t move or speak, are unaware of your surroundings, drop what you hold and fall prone. Attacks against you have advantage, and any hit from within 5 feet is a critical hit.</p>'
     }
   ],
+  // Every weapon is in one category. Seeded before weapon-proficiencies,
+  // whose defaults link to them.
+  'weapon-categories': [{ name: SIMPLE }, { name: MARTIAL }],
+  // Rules text is shared by every weapon with the property; weapons add
+  // details such as a range or versatile damage
+  'weapon-properties': [
+    {
+      name: 'Ammunition',
+      description:
+        '<p>You can make a ranged attack with the weapon only if you have ammunition to fire from it, and each attack expends one piece. Drawing the ammunition is part of the attack. After a fight, you can spend 1 minute to recover half the ammunition you used (round down).</p>'
+    },
+    {
+      name: 'Finesse',
+      description:
+        '<p>When you attack with the weapon, use your choice of your Strength or Dexterity modifier for the attack and damage rolls. You must use the same modifier for both rolls.</p>'
+    },
+    {
+      name: 'Heavy',
+      description:
+        '<p>You have disadvantage on attack rolls with the weapon if it\'s a melee weapon and your Strength score is lower than 13, or a ranged weapon and your Dexterity score is lower than 13.</p>'
+    },
+    {
+      name: 'Light',
+      description:
+        '<p>When you take the Attack action and attack with the weapon, you can make one extra attack as a bonus action later on the same turn, with a different Light weapon. You don\'t add your ability modifier to the extra attack\'s damage unless it\'s negative.</p>'
+    },
+    {
+      name: 'Loading',
+      description:
+        '<p>You can fire only one piece of ammunition from the weapon when you use an action, bonus action or reaction to fire it, however many attacks you can normally make.</p>'
+    },
+    {
+      name: 'Range',
+      description:
+        '<p>The weapon has a normal range and a long range. Attacks against a target beyond the normal range have disadvantage, and you can\'t attack a target beyond the long range.</p>'
+    },
+    {
+      name: 'Reach',
+      description:
+        '<p>The weapon adds 5 feet to your reach when you attack with it, including for opportunity attacks.</p>'
+    },
+    {
+      name: 'Thrown',
+      description:
+        '<p>You can throw the weapon to make a ranged attack, drawing it as part of the attack. A thrown melee weapon uses the same ability modifier as a melee attack with it.</p>'
+    },
+    {
+      name: 'Two-Handed',
+      description: '<p>The weapon requires two hands when you attack with it.</p>'
+    },
+    {
+      name: 'Versatile',
+      description:
+        '<p>The weapon can be used with one or two hands. Used with two hands for a melee attack, it deals the damage shown with the property.</p>'
+    }
+  ],
+  // Weapon masteries, usable by characters with a feature that unlocks them
+  'mastery-properties': [
+    {
+      name: 'Cleave',
+      description:
+        '<p>If you hit a creature with a melee attack roll using the weapon, you can make a melee attack roll with it against a second creature within 5 feet of the first and within your reach. On a hit, the second creature takes the weapon\'s damage, without your ability modifier unless it\'s negative. You can do this only once per turn.</p>'
+    },
+    {
+      name: 'Graze',
+      description:
+        '<p>If your attack roll with the weapon misses a creature, you can deal damage to it equal to the ability modifier you used for the attack roll. The damage is the weapon\'s damage type, and only increasing the modifier increases it.</p>'
+    },
+    {
+      name: 'Nick',
+      description:
+        '<p>When you make the extra attack of the Light property, you can make it as part of the Attack action instead of as a bonus action. You can make this extra attack only once per turn.</p>'
+    },
+    {
+      name: 'Push',
+      description:
+        '<p>If you hit a creature with the weapon, you can push it up to 10 feet straight away from you if it is Large or smaller.</p>'
+    },
+    {
+      name: 'Sap',
+      description:
+        '<p>If you hit a creature with the weapon, it has disadvantage on its next attack roll before the start of your next turn.</p>'
+    },
+    {
+      name: 'Slow',
+      description:
+        '<p>If you hit a creature with the weapon and deal damage to it, you can reduce its speed by 10 feet until the start of your next turn. Several hits with Slow weapons don\'t reduce it by more than 10 feet.</p>'
+    },
+    {
+      name: 'Topple',
+      description:
+        '<p>If you hit a creature with the weapon, you can force it to make a Constitution saving throw (DC 8 plus the ability modifier used for the attack roll and your proficiency bonus). On a failure, it has the Prone condition.</p>'
+    },
+    {
+      name: 'Vex',
+      description:
+        '<p>If you hit a creature with the weapon and deal damage to it, you have advantage on your next attack roll against that creature before the end of your next turn.</p>'
+    }
+  ],
   // What proficiency grants pick from (skills are the system's own skills).
-  // Systems can add specific items too, such as a Longsword.
-  'weapon-proficiencies': [{ name: 'Simple Weapons' }, { name: 'Martial Weapons' }],
+  // Systems can add specific items too, such as a Longsword. Category
+  // proficiencies cover every weapon or armor of their category.
+  'weapon-proficiencies': [
+    { name: 'Simple Weapons', link: SIMPLE },
+    { name: 'Martial Weapons', link: MARTIAL }
+  ],
+  // Seeded before armor-proficiencies, whose defaults link to them
+  'armor-categories': [
+    {
+      name: LIGHT_ARMOR,
+      description:
+        '<p>You add your Dexterity modifier to your Armor Class. Takes 1 minute to don and 1 minute to doff.</p>'
+    },
+    {
+      name: MEDIUM_ARMOR,
+      description:
+        '<p>You add your Dexterity modifier, to a maximum of +2, to your Armor Class. Takes 5 minutes to don and 1 minute to doff.</p>'
+    },
+    {
+      name: HEAVY_ARMOR,
+      description:
+        '<p>You don\'t add your Dexterity modifier to your Armor Class. Some heavy armor reduces your speed unless your Strength is high enough. Takes 10 minutes to don and 5 minutes to doff.</p>'
+    },
+    {
+      name: SHIELD,
+      description:
+        '<p>Wielded in one hand, a shield adds its bonus to your Armor Class. You can wield only one at a time. Takes an action to don or doff.</p>'
+    }
+  ],
   'armor-proficiencies': [
-    { name: 'Light Armor' },
-    { name: 'Medium Armor' },
-    { name: 'Heavy Armor' },
-    { name: 'Shields' }
+    { name: 'Light Armor', link: LIGHT_ARMOR },
+    { name: 'Medium Armor', link: MEDIUM_ARMOR },
+    { name: 'Heavy Armor', link: HEAVY_ARMOR },
+    { name: 'Shields', link: SHIELD }
   ],
   // Groups tool choices can offer: "Choose 3 Musical Instruments". Seeded
   // before tool-proficiencies, whose defaults name them.
   'tool-groups': [{ name: ARTISANS_TOOLS }, { name: GAMING_SETS }, { name: MUSICAL_INSTRUMENTS }],
   'tool-proficiencies': [
-    { name: "Alchemist's Supplies", group: ARTISANS_TOOLS },
-    { name: "Brewer's Supplies", group: ARTISANS_TOOLS },
-    { name: "Calligrapher's Supplies", group: ARTISANS_TOOLS },
-    { name: "Carpenter's Tools", group: ARTISANS_TOOLS },
-    { name: "Cartographer's Tools", group: ARTISANS_TOOLS },
-    { name: "Cobbler's Tools", group: ARTISANS_TOOLS },
-    { name: "Cook's Utensils", group: ARTISANS_TOOLS },
-    { name: "Glassblower's Tools", group: ARTISANS_TOOLS },
-    { name: "Jeweler's Tools", group: ARTISANS_TOOLS },
-    { name: "Leatherworker's Tools", group: ARTISANS_TOOLS },
-    { name: "Mason's Tools", group: ARTISANS_TOOLS },
-    { name: "Painter's Supplies", group: ARTISANS_TOOLS },
-    { name: "Potter's Tools", group: ARTISANS_TOOLS },
-    { name: "Smith's Tools", group: ARTISANS_TOOLS },
-    { name: "Tinker's Tools", group: ARTISANS_TOOLS },
-    { name: "Weaver's Tools", group: ARTISANS_TOOLS },
-    { name: "Woodcarver's Tools", group: ARTISANS_TOOLS },
+    { name: "Alchemist's Supplies", link: ARTISANS_TOOLS },
+    { name: "Brewer's Supplies", link: ARTISANS_TOOLS },
+    { name: "Calligrapher's Supplies", link: ARTISANS_TOOLS },
+    { name: "Carpenter's Tools", link: ARTISANS_TOOLS },
+    { name: "Cartographer's Tools", link: ARTISANS_TOOLS },
+    { name: "Cobbler's Tools", link: ARTISANS_TOOLS },
+    { name: "Cook's Utensils", link: ARTISANS_TOOLS },
+    { name: "Glassblower's Tools", link: ARTISANS_TOOLS },
+    { name: "Jeweler's Tools", link: ARTISANS_TOOLS },
+    { name: "Leatherworker's Tools", link: ARTISANS_TOOLS },
+    { name: "Mason's Tools", link: ARTISANS_TOOLS },
+    { name: "Painter's Supplies", link: ARTISANS_TOOLS },
+    { name: "Potter's Tools", link: ARTISANS_TOOLS },
+    { name: "Smith's Tools", link: ARTISANS_TOOLS },
+    { name: "Tinker's Tools", link: ARTISANS_TOOLS },
+    { name: "Weaver's Tools", link: ARTISANS_TOOLS },
+    { name: "Woodcarver's Tools", link: ARTISANS_TOOLS },
     { name: 'Disguise Kit' },
     { name: 'Forgery Kit' },
     { name: 'Herbalism Kit' },
@@ -213,20 +358,46 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     { name: "Thieves' Tools" },
     { name: 'Vehicles (Land)' },
     { name: 'Vehicles (Water)' },
-    { name: 'Dice Set', group: GAMING_SETS },
-    { name: 'Dragonchess Set', group: GAMING_SETS },
-    { name: 'Playing Cards', group: GAMING_SETS },
-    { name: 'Three-Dragon Ante Set', group: GAMING_SETS },
-    { name: 'Bagpipes', group: MUSICAL_INSTRUMENTS },
-    { name: 'Drum', group: MUSICAL_INSTRUMENTS },
-    { name: 'Dulcimer', group: MUSICAL_INSTRUMENTS },
-    { name: 'Flute', group: MUSICAL_INSTRUMENTS },
-    { name: 'Horn', group: MUSICAL_INSTRUMENTS },
-    { name: 'Lute', group: MUSICAL_INSTRUMENTS },
-    { name: 'Lyre', group: MUSICAL_INSTRUMENTS },
-    { name: 'Pan Flute', group: MUSICAL_INSTRUMENTS },
-    { name: 'Shawm', group: MUSICAL_INSTRUMENTS },
-    { name: 'Viol', group: MUSICAL_INSTRUMENTS }
+    { name: 'Dice Set', link: GAMING_SETS },
+    { name: 'Dragonchess Set', link: GAMING_SETS },
+    { name: 'Playing Cards', link: GAMING_SETS },
+    { name: 'Three-Dragon Ante Set', link: GAMING_SETS },
+    { name: 'Bagpipes', link: MUSICAL_INSTRUMENTS },
+    { name: 'Drum', link: MUSICAL_INSTRUMENTS },
+    { name: 'Dulcimer', link: MUSICAL_INSTRUMENTS },
+    { name: 'Flute', link: MUSICAL_INSTRUMENTS },
+    { name: 'Horn', link: MUSICAL_INSTRUMENTS },
+    { name: 'Lute', link: MUSICAL_INSTRUMENTS },
+    { name: 'Lyre', link: MUSICAL_INSTRUMENTS },
+    { name: 'Pan Flute', link: MUSICAL_INSTRUMENTS },
+    { name: 'Shawm', link: MUSICAL_INSTRUMENTS },
+    { name: 'Viol', link: MUSICAL_INSTRUMENTS }
+  ],
+  // Kinds of adventuring gear
+  'gear-categories': [
+    { name: 'Adventuring Gear' },
+    {
+      name: 'Ammunition',
+      description:
+        '<p>Fired by weapons with the Ammunition property, which name the type they need. Ammunition is usually kept in a container such as a quiver.</p>'
+    },
+    {
+      name: 'Arcane Focus',
+      description:
+        '<p>An item such as an orb, crystal, rod or wand. A Sorcerer, Warlock or Wizard can use it as a spellcasting focus.</p>'
+    },
+    {
+      name: 'Druidic Focus',
+      description:
+        '<p>An item such as a sprig of mistletoe, wooden staff or yew wand. A Druid or Ranger can use it as a spellcasting focus.</p>'
+    },
+    {
+      name: 'Holy Symbol',
+      description:
+        '<p>An amulet, emblem or reliquary representing a god or pantheon. A Cleric or Paladin can use it as a spellcasting focus while holding it or wearing it visibly.</p>'
+    },
+    { name: 'Container' },
+    { name: 'Equipment Pack' }
   ]
 };
 

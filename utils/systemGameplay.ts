@@ -1,5 +1,7 @@
 import { ClientSession, Types } from 'mongoose';
-import { SystemMulticlassing } from '@mod20/types';
+import { SystemMulticlassing, SystemUnits } from '@mod20/types';
+import { defaultCurrencies, parseCurrencies, parseUnits, StoredCurrency } from './currencyUnits';
+import { parseDistance } from './roleColumns';
 
 const Ability = require('../models/abilityModel');
 const Role = require('../models/roleModel');
@@ -42,6 +44,45 @@ export const fitToLevels = <T>(values: T[], maxLevel: number, empty: T): T[] =>
  */
 export const fitProficiencyBonus = (values: number[], maxLevel: number): number[] =>
   fitToLevels(values, maxLevel, 2);
+
+/**
+ * Rewrites every role's distance column values in a system from one distance
+ * unit abbreviation to another ("10 ft" -> "10 m"), after the system's unit
+ * changes. Numbers are kept; empty values stay empty.
+ */
+export const renameDistanceUnit = async (
+  systemId: Types.ObjectId,
+  from: string,
+  to: string,
+  session?: ClientSession
+): Promise<void> => {
+  const roles: Array<{ _id: Types.ObjectId; columns: Array<{ format: string; values: string[] }> }> = await Role.find(
+    { system: systemId, 'columns.format': 'distance' },
+    'columns',
+    { skipPopulation: true, session }
+  ).lean();
+
+  // Stored distances are "<number> <unit>" (parseDistance)
+  const rename = (value: string) => {
+    const number = parseDistance(value, from)?.split(' ')[0];
+    return number === undefined ? value : `${number} ${to}`;
+  };
+
+  const updates = roles.map((role) => ({
+    updateOne: {
+      filter: { _id: role._id },
+      update: {
+        $set: Object.fromEntries(
+          role.columns
+            .map((column, index) => [index, column] as const)
+            .filter(([, column]) => column.format === 'distance')
+            .map(([index, column]) => [`columns.${index}.values`, column.values.map(rename)])
+        )
+      }
+    }
+  }));
+  if (updates.length) await Role.bulkWrite(updates, { session });
+};
 
 /**
  * Fits every role's class table column values in a system to a new max level
@@ -95,12 +136,18 @@ export interface GameplaySettings {
   proficiencyBonus: number[];
   hitPointAbility?: Types.ObjectId | null;
   multiclassing: SystemMulticlassing;
+  currencies: StoredCurrency[];
+  displayCurrency: Types.ObjectId;
+  units: SystemUnits;
 }
 
 interface StoredGameplaySettings {
   maxLevel?: number;
   proficiencyBonus?: number[];
   multiclassing?: Partial<SystemMulticlassing>;
+  currencies?: StoredCurrency[];
+  displayCurrency?: Types.ObjectId | null;
+  units?: Partial<SystemUnits>;
 }
 
 /**
@@ -145,6 +192,9 @@ const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> =
  *   `systemId` is given (a new system has no abilities yet; seeding sets it).
  * - multiclassing: { enabled, minimumScore }, either left out to keep it
  *   (see parseMulticlassing)
+ * - currencies: SystemCurrencyInput[], replacing the stored ones, with one
+ *   marked display (see parseCurrencies)
+ * - units: { distance, weight }, merged over the stored ones (see parseUnits)
  */
 export const parseGameplaySettings = async (
   raw: unknown,
@@ -182,10 +232,22 @@ export const parseGameplaySettings = async (
       : defaultProficiencyBonus(maxLevel);
   }
 
+  // Currencies: those sent replace the stored ones; a new system starts with
+  // the 5e coins
+  const storedCurrencies = stored.currencies ?? [];
+  const currencySettings =
+    input.currencies !== undefined
+      ? await parseCurrencies(input.currencies, storedCurrencies)
+      : storedCurrencies.length && stored.displayCurrency
+        ? { currencies: storedCurrencies, displayCurrency: stored.displayCurrency }
+        : defaultCurrencies();
+
   const settings: GameplaySettings = {
     maxLevel,
     proficiencyBonus,
-    multiclassing: parseMulticlassing(input.multiclassing, stored.multiclassing)
+    multiclassing: parseMulticlassing(input.multiclassing, stored.multiclassing),
+    ...currencySettings,
+    units: parseUnits(input.units, stored.units)
   };
 
   if (systemId && input.hitPointAbility !== undefined) {

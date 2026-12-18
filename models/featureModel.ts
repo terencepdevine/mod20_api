@@ -1,5 +1,12 @@
 import mongoose, { Schema, Types } from 'mongoose';
-import { FeatureEntityType, FeatureType, ProficiencyGrant, ScalingAmount, TraitRecharge } from '@mod20/types';
+import {
+  FeatureEntityType,
+  FeatureType,
+  ProficiencyGrant,
+  ScalingAmount,
+  TraitRecharge,
+  WeaponKind
+} from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { scalingAmountSchema } from './schemas/scalingAmountSchema';
 import {
@@ -23,7 +30,16 @@ const LEVELLED_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole'];
 export interface FeatureDocument
   extends Omit<
     FeatureType,
-    'id' | 'entity' | 'system' | 'uses' | 'proficiencies' | 'improves' | 'choices' | 'createdAt' | 'updatedAt'
+    | 'id'
+    | 'entity'
+    | 'system'
+    | 'uses'
+    | 'proficiencies'
+    | 'improves'
+    | 'choices'
+    | 'weaponMastery'
+    | 'createdAt'
+    | 'updatedAt'
   > {
   entity: Types.ObjectId;
   system: Types.ObjectId;
@@ -40,6 +56,11 @@ export interface FeatureDocument
     count: ScalingAmount<Types.ObjectId>;
     options: Array<{ _id: Types.ObjectId; name: string; description?: string; minLevel?: number; prerequisite?: string }>;
   }>;
+  weaponMastery?: {
+    count: ScalingAmount<Types.ObjectId>;
+    categories: Types.ObjectId[];
+    kind?: WeaponKind;
+  };
 }
 
 // Choices a feature offers (FeatureChoice in @mod20/types). Choices and
@@ -77,6 +98,17 @@ const featureUsesSchema = new Schema(
     amount: { type: scalingAmountSchema, required: true },
     recharge: { type: String, required: true, enum: RECHARGES },
     shortRestRegain: scalingAmountSchema
+  },
+  { _id: false }
+);
+
+// Weapon Mastery a feature grants (FeatureWeaponMastery), checked by
+// parseFeatureWeaponMastery: a count, weapon categories, and optionally a kind
+const featureWeaponMasterySchema = new Schema(
+  {
+    count: { type: scalingAmountSchema, required: true },
+    categories: [{ type: Schema.Types.ObjectId, ref: 'SystemListItem', required: true }],
+    kind: { type: String, enum: ['melee', 'ranged'] }
   },
   { _id: false }
 );
@@ -146,7 +178,8 @@ const featureSchema = new Schema<FeatureDocument>(
         validator: (choices: unknown[]) => choices.length <= MAX_FEATURE_CHOICES,
         message: `A feature can offer at most ${MAX_FEATURE_CHOICES} choices`
       }
-    }
+    },
+    weaponMastery: featureWeaponMasterySchema
   },
   {
     timestamps: true,
@@ -170,11 +203,11 @@ addProficiencyGrants(featureSchema, 'proficiencies');
 featureSchema.pre(/^find/, function (this: any, next: () => void) {
   if (this.options.skipPopulation) return next();
   this.populate({
-    path: 'uses.amount.ability uses.shortRestRegain.ability choices.count.ability',
+    path: 'uses.amount.ability uses.shortRestRegain.ability choices.count.ability weaponMastery.count.ability',
     select: 'name abbr description'
   })
     // Skills or list items, by each grant's category, and tool groups
-    .populate({ path: 'proficiencies.options proficiencies.group', select: 'name description' });
+    .populate({ path: 'proficiencies.options proficiencies.group weaponMastery.categories', select: 'name description' });
   next();
 });
 

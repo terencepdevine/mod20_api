@@ -14,6 +14,8 @@ export interface SystemListItemDocument {
   system: Types.ObjectId;
   isDefault?: boolean;
   group?: Types.ObjectId;
+  weaponCategory?: Types.ObjectId;
+  armorCategory?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -58,9 +60,19 @@ const systemListItemSchema = new Schema<SystemListItemDocument>(
     isDefault: {
       type: Boolean
     },
-    // The item's group, an item of the kind's group list (SYSTEM_LIST_GROUP_KINDS;
-    // tools: tool-groups). Checked by the list controller.
+    // Links to an item of another list, one field per kind (SYSTEM_LIST_LINKS),
+    // checked by the list controller. A tool's group (tool-groups):
     group: {
+      type: Schema.Types.ObjectId,
+      ref: 'SystemListItem'
+    },
+    // The category a weapon proficiency covers (weapon-categories)
+    weaponCategory: {
+      type: Schema.Types.ObjectId,
+      ref: 'SystemListItem'
+    },
+    // The category an armor proficiency covers (armor-categories)
+    armorCategory: {
       type: Schema.Types.ObjectId,
       ref: 'SystemListItem'
     }

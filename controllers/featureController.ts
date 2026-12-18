@@ -1,45 +1,85 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { Types } from 'mongoose';
-import { FeatureChanges, parseFeatureInput, parseLevel, parseOrder } from '../utils/featureInput';
+import { FeatureEntityType } from '@mod20/types';
+import {
+  FeatureChanges,
+  FeatureOwnerContext,
+  parseFeatureInput,
+  parseLevel,
+  parseOrder
+} from '../utils/featureInput';
 
 const Feature = require('../models/featureModel');
 const Role = require('../models/roleModel');
+const Subrole = require('../models/subroleModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 
 // Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId]
-
+// and /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
 
 /**
- * Resolve the system and role from the URL. Role slugs are only unique
- * within a system, so the role is always looked up inside its system.
+ * What a feature belongs to: a role, or one of its subroles
  */
-const findSystemAndRole = async (req: Request) => {
-  const { systemSlug, sectionSlug } = req.params;
+interface FeatureOwner {
+  _id: Types.ObjectId;
+  entityType: Extract<FeatureEntityType, 'Role' | 'Subrole'>;
+  label: string; // For messages: 'role' or 'subrole'
+  minLevel: number; // 1 for a role, the role's subrole level for a subrole
+}
+
+/**
+ * Resolves the system, the role and the feature owner from the URL: the
+ * subrole when :subroleSlug is present, otherwise the role. Role slugs are
+ * unique within a system and subrole slugs within a role, so each is looked
+ * up inside its parent. 404 when any of them is missing.
+ */
+const findOwner = async (req: Request) => {
+  const { systemSlug, sectionSlug, subroleSlug } = req.params;
 
   const system = await System.findOne({ slug: systemSlug }, null, { skipPopulation: true });
   if (!system) throw new AppError('No system found with that slug', 404);
 
-  const role = await Role.findOne({ slug: sectionSlug, system: system._id });
+  const role = await Role.findOne({ slug: sectionSlug, system: system._id }, 'name columns subroleLevel', {
+    skipPopulation: true
+  });
   if (!role) throw new AppError('No role found with that slug in this system', 404);
 
-  return { system, role };
+  if (subroleSlug === undefined) {
+    const owner: FeatureOwner = { _id: role._id, entityType: 'Role', label: 'role', minLevel: 1 };
+    return { system, role, owner };
+  }
+
+  const subrole = await Subrole.findOne({ role: role._id, slug: subroleSlug }, '_id', { skipPopulation: true });
+  if (!subrole) throw new AppError('No subrole found with that slug for this role', 404);
+  const owner: FeatureOwner = {
+    _id: subrole._id,
+    entityType: 'Subrole',
+    label: 'subrole',
+    minLevel: role.subroleLevel
+  };
+  return { system, role, owner };
 };
 
-const roleFeatureFilter = (role: { _id: unknown }, featureId?: string) => ({
+const ownerFilter = (owner: FeatureOwner, featureId?: string) => ({
   ...(featureId ? { _id: featureId } : {}),
-  entity: role._id,
-  entityType: 'Role'
+  entity: owner._id,
+  entityType: owner.entityType
 });
 
-// What parseFeatureInput checks a role's features against
+const notFound = (owner: FeatureOwner) => new AppError(`No feature found with that ID for this ${owner.label}`, 404);
+
+// What parseFeatureInput checks a feature against. Column amounts of role and
+// subrole features both count the role's columns.
 const featureContext = (
   system: { _id: Types.ObjectId; gameplay: { maxLevel: number } },
-  role: { columns: Array<{ _id: Types.ObjectId }> }
-) => ({
+  role: { columns: Array<{ _id: Types.ObjectId }> },
+  owner: FeatureOwner
+): FeatureOwnerContext => ({
   systemId: system._id,
   maxLevel: system.gameplay.maxLevel,
+  minLevel: owner.minLevel,
   columnIds: role.columns.map((column) => column._id.toString())
 });
 
@@ -70,19 +110,19 @@ const levelChange = (id: string, { $set, $unset }: FeatureChanges): FeatureChang
 });
 
 /**
- * Throws a 400 unless, with the given changes applied to the role's features:
- * - every feature that improves another improves one of the role's own
+ * Throws a 400 unless, with the given changes applied to the owner's features:
+ * - every feature that improves another improves one of the owner's own
  *   features at a lower level (so improvements can't form a cycle)
  * - every choice option's minimum level is at least its feature's level
  */
-const assertFeatureLevels = async (role: { _id: Types.ObjectId }, changes: FeatureChange[]) => {
+const assertFeatureLevels = async (owner: FeatureOwner, changes: FeatureChange[]) => {
   const stored: Array<{
     _id: Types.ObjectId;
     name: string;
     level: number;
     improves?: Types.ObjectId;
     choices?: ChoiceLevels[];
-  }> = await Feature.find(roleFeatureFilter(role), 'name level improves choices.name choices.options', {
+  }> = await Feature.find(ownerFilter(owner), 'name level improves choices.name choices.options', {
     skipPopulation: true
   }).lean();
   const features = new Map(
@@ -122,7 +162,7 @@ const assertFeatureLevels = async (role: { _id: Types.ObjectId }, changes: Featu
     if (!feature.improves) continue;
     const improved = features.get(feature.improves);
     if (!improved || feature.improves === id) {
-      throw new AppError(`"${feature.name}" can only improve another of this role's features`, 400);
+      throw new AppError(`"${feature.name}" can only improve another of this ${owner.label}'s features`, 400);
     }
     if (improved.level >= feature.level) {
       throw new AppError(
@@ -133,171 +173,157 @@ const assertFeatureLevels = async (role: { _id: Types.ObjectId }, changes: Featu
   }
 };
 
-exports.getFeaturesForRole = catchAsync(
-  async (req: Request, res: Response) => {
-    const { role } = await findSystemAndRole(req);
+const ownerFeatures = (owner: FeatureOwner) => Feature.find(ownerFilter(owner)).sort({ level: 1, order: 1 });
 
-    const features = await Feature.find(roleFeatureFilter(role)).sort({ level: 1, order: 1 });
+exports.getFeatures = catchAsync(async (req: Request, res: Response) => {
+  const { owner } = await findOwner(req);
+  const features = await ownerFeatures(owner);
 
-    res.status(200).json({
-      status: 'success',
-      results: features.length,
-      data: { features }
-    });
-  }
-);
+  res.status(200).json({
+    status: 'success',
+    results: features.length,
+    data: { features }
+  });
+});
 
-exports.getFeature = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { role } = await findSystemAndRole(req);
+exports.getFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+  const { owner } = await findOwner(req);
 
-    const feature = await Feature.findOne(roleFeatureFilter(role, req.params.featureId));
-    if (!feature) return next(new AppError('No feature found with that ID for this role', 404));
+  const feature = await Feature.findOne(ownerFilter(owner, req.params.featureId));
+  if (!feature) return next(notFound(owner));
 
-    res.status(200).json({
-      status: 'success',
-      data: { feature }
-    });
-  }
-);
+  res.status(200).json({
+    status: 'success',
+    data: { feature }
+  });
+});
 
-exports.createFeature = catchAsync(
-  async (req: Request, res: Response) => {
-    const { system, role } = await findSystemAndRole(req);
+exports.createFeature = catchAsync(async (req: Request, res: Response) => {
+  const { system, role, owner } = await findOwner(req);
 
-    const changes = await parseFeatureInput(req.body, featureContext(system, role), { partial: false });
-    const featureData = changes.$set;
-    await assertFeatureLevels(role, [levelChange(NEW_FEATURE, changes)]);
+  const changes = await parseFeatureInput(req.body, featureContext(system, role, owner), { partial: false });
+  const featureData = changes.$set;
+  await assertFeatureLevels(owner, [levelChange(NEW_FEATURE, changes)]);
 
-    // A new feature goes last in its level unless the request orders it
-    if (featureData.order === undefined) {
-      const last = await Feature.findOne(
-        { ...roleFeatureFilter(role), level: featureData.level },
-        'order'
-      ).sort({ order: -1 });
-      featureData.order = last ? (last.order ?? 0) + 1 : 0;
-    }
-
-    const created = await Feature.create({
-      ...featureData,
-      entity: role._id,
-      entityType: 'Role',
-      system: system._id
-    });
-    // Re-fetch so the response is the populated FeatureType shape
-    const feature = await Feature.findById(created._id);
-
-    res.status(201).json({
-      status: 'success',
-      data: { feature }
-    });
-  }
-);
-
-exports.updateFeature = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { system, role } = await findSystemAndRole(req);
-
-    // Ownership fields (entity, entityType, system) can never be changed
-    const changes = await parseFeatureInput(req.body, featureContext(system, role), { partial: true });
-    // A new level, improves link or choices must keep every improvement above
-    // the feature it improves, and choice options at or above their feature
-    const { level, improves, choices } = changes.$set;
-    if (level !== undefined || improves !== undefined || choices !== undefined) {
-      if (!(await Feature.exists(roleFeatureFilter(role, req.params.featureId)))) {
-        return next(new AppError('No feature found with that ID for this role', 404));
-      }
-      await assertFeatureLevels(role, [levelChange(req.params.featureId, changes)]);
-    }
-
-    const feature = await Feature.findOneAndUpdate(
-      roleFeatureFilter(role, req.params.featureId),
-      Object.keys(changes.$unset).length ? changes : { $set: changes.$set },
-      { new: true, runValidators: true }
-    );
-    if (!feature) return next(new AppError('No feature found with that ID for this role', 404));
-
-    res.status(200).json({
-      status: 'success',
-      data: { feature }
-    });
-  }
-);
-
-exports.deleteFeature = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { role } = await findSystemAndRole(req);
-
-    const feature = await Feature.findOneAndDelete(roleFeatureFilter(role, req.params.featureId), {
+  // A new feature goes last in its level unless the request orders it
+  if (featureData.order === undefined) {
+    const last = await Feature.findOne({ ...ownerFilter(owner), level: featureData.level }, 'order', {
       skipPopulation: true
-    });
-    if (!feature) return next(new AppError('No feature found with that ID for this role', 404));
-    // Features that improved it no longer improve anything
-    await Feature.updateMany({ improves: feature._id }, { $unset: { improves: '' } });
-
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    }).sort({ order: -1 });
+    featureData.order = last ? (last.order ?? 0) + 1 : 0;
   }
-);
+
+  const created = await Feature.create({
+    ...featureData,
+    entity: owner._id,
+    entityType: owner.entityType,
+    system: system._id
+  });
+  // Re-fetch so the response is the populated FeatureType shape
+  const feature = await Feature.findById(created._id);
+
+  res.status(201).json({
+    status: 'success',
+    data: { feature }
+  });
+});
+
+exports.updateFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+  const { system, role, owner } = await findOwner(req);
+
+  // Ownership fields (entity, entityType, system) can never be changed
+  const changes = await parseFeatureInput(req.body, featureContext(system, role, owner), { partial: true });
+  // A new level, improves link or choices must keep every improvement above
+  // the feature it improves, and choice options at or above their feature
+  const { level, improves, choices } = changes.$set;
+  if (level !== undefined || improves !== undefined || choices !== undefined) {
+    if (!(await Feature.exists(ownerFilter(owner, req.params.featureId)))) return next(notFound(owner));
+    await assertFeatureLevels(owner, [levelChange(req.params.featureId, changes)]);
+  }
+
+  const feature = await Feature.findOneAndUpdate(
+    ownerFilter(owner, req.params.featureId),
+    Object.keys(changes.$unset).length ? changes : { $set: changes.$set },
+    { new: true, runValidators: true }
+  );
+  if (!feature) return next(notFound(owner));
+
+  res.status(200).json({
+    status: 'success',
+    data: { feature }
+  });
+});
+
+exports.deleteFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+  const { owner } = await findOwner(req);
+
+  const feature = await Feature.findOneAndDelete(ownerFilter(owner, req.params.featureId), {
+    skipPopulation: true
+  });
+  if (!feature) return next(notFound(owner));
+  // Features that improved it no longer improve anything
+  await Feature.updateMany({ improves: feature._id }, { $unset: { improves: '' } });
+
+  res.status(204).json({
+    status: 'success',
+    data: null
+  });
+});
 
 /**
- * PATCH /systems/:systemSlug/roles/:sectionSlug/features/order
+ * PATCH .../features/order
  * Body: [{ id, level, order }] (FeatureOrderInput). Moves and reorders
- * features of this role in one transaction, e.g. after a drag within a level.
- * Features left out keep their level and order.
+ * features of this role or subrole in one transaction, e.g. after a drag
+ * within a level. Features left out keep their level and order.
  */
-exports.reorderFeatures = catchAsync(
-  async (req: Request, res: Response) => {
-    const { system, role } = await findSystemAndRole(req);
-    const maxLevel = system.gameplay.maxLevel;
+exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
+  const { system, owner } = await findOwner(req);
+  const maxLevel = system.gameplay.maxLevel;
 
-    if (!Array.isArray(req.body)) {
-      throw new AppError('Expected a list of { id, level, order }', 400);
-    }
-    const moves = req.body.map((entry: unknown, index: number) => {
-      const { id, level, order } = (entry ?? {}) as Record<string, unknown>;
-      const label = `Feature ${index + 1}`;
-      if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
-        throw new AppError(`${label} has an invalid id`, 400);
-      }
-      return {
-        id,
-        level: parseLevel(level, maxLevel, `${label}: level`),
-        order: parseOrder(order, `${label}: order`)
-      };
-    });
-
-    const ids = moves.map((move: { id: string }) => move.id);
-    if (new Set(ids).size !== ids.length) throw new AppError('A feature appears twice', 400);
-    const owned = await Feature.countDocuments({ ...roleFeatureFilter(role), _id: { $in: ids } });
-    if (owned !== ids.length) throw new AppError("Every feature must be one of this role's features", 400);
-    // Moved features must stay above the features they improve
-    await assertFeatureLevels(role, moves);
-
-    if (moves.length) {
-      const session = await mongoose.startSession();
-      try {
-        await session.withTransaction(() =>
-          Feature.bulkWrite(
-            moves.map(({ id, level, order }: { id: string; level: number; order: number }) => ({
-              updateOne: { filter: { _id: id }, update: { $set: { level, order } } }
-            })),
-            { session }
-          )
-        );
-      } finally {
-        await session.endSession();
-      }
-    }
-
-    const features = await Feature.find(roleFeatureFilter(role)).sort({ level: 1, order: 1 });
-
-    res.status(200).json({
-      status: 'success',
-      results: features.length,
-      data: { features }
-    });
+  if (!Array.isArray(req.body)) {
+    throw new AppError('Expected a list of { id, level, order }', 400);
   }
-);
+  const moves = req.body.map((entry: unknown, index: number) => {
+    const { id, level, order } = (entry ?? {}) as Record<string, unknown>;
+    const label = `Feature ${index + 1}`;
+    if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
+      throw new AppError(`${label} has an invalid id`, 400);
+    }
+    return {
+      id,
+      level: parseLevel(level, maxLevel, `${label}: level`, owner.minLevel),
+      order: parseOrder(order, `${label}: order`)
+    };
+  });
+
+  const ids = moves.map((move: { id: string }) => move.id);
+  if (new Set(ids).size !== ids.length) throw new AppError('A feature appears twice', 400);
+  const owned = await Feature.countDocuments({ ...ownerFilter(owner), _id: { $in: ids } });
+  if (owned !== ids.length) throw new AppError(`Every feature must be one of this ${owner.label}'s features`, 400);
+  // Moved features must stay above the features they improve
+  await assertFeatureLevels(owner, moves);
+
+  if (moves.length) {
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(() =>
+        Feature.bulkWrite(
+          moves.map(({ id, level, order }: { id: string; level: number; order: number }) => ({
+            updateOne: { filter: { _id: id }, update: { $set: { level, order } } }
+          })),
+          { session }
+        )
+      );
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  const features = await ownerFeatures(owner);
+
+  res.status(200).json({
+    status: 'success',
+    results: features.length,
+    data: { features }
+  });
+});
