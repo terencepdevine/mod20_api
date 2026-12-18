@@ -4,15 +4,16 @@ const AppError = require('./appError');
 
 const LABEL_MAX_LENGTH = 30;
 
-// Entities a system can rename (subroles don't exist yet; their label is stored)
-const LABELLED_ENTITIES = ['race', 'role', 'subrole'] as const;
+// Entities a system can rename
+const LABELLED_ENTITIES = ['race', 'role', 'subrole', 'equipment'] as const;
 
 type LabelledEntity = (typeof LABELLED_ENTITIES)[number];
 
 const LABEL_DEFAULTS: Record<LabelledEntity, Required<SystemEntityLabel>> = {
   race: { singular: 'Race', plural: 'Races' },
   role: { singular: 'Role', plural: 'Roles' },
-  subrole: { singular: 'Subrole', plural: 'Subroles' }
+  subrole: { singular: 'Subrole', plural: 'Subroles' },
+  equipment: { singular: 'Equipment', plural: 'Equipment' }
 };
 
 /**

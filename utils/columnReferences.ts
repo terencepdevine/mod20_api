@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 
 const Feature = require('../models/featureModel');
+const Subrole = require('../models/subroleModel');
 
 /**
  * One column in use: which column, what kind of thing uses it and the names
@@ -24,43 +25,88 @@ export interface ColumnReference {
 // A stored ScalingAmount, as far as columns go
 type Amount = { type: string; column?: Types.ObjectId };
 
-// The role's features whose uses or short rest regain count a column
+interface FeatureUsingColumns {
+  name: string;
+  entity: Types.ObjectId;
+  uses?: { amount: Amount; shortRestRegain?: Amount };
+  choices?: Array<{ name: string; count: Amount }>;
+  weaponMastery?: { count: Amount };
+}
+
+/**
+ * The features of a role and of its subroles that match filter, each with
+ * its display name: "Rage" for the role's, "Berserker: Frenzy" for a
+ * subrole's (their column amounts count the role's columns too)
+ */
+const findRoleFeatures = async (
+  roleId: Types.ObjectId,
+  filter: Record<string, unknown>,
+  fields: string
+): Promise<Array<FeatureUsingColumns & { label: string }>> => {
+  const subroles: Array<{ _id: Types.ObjectId; name: string }> = await Subrole.find({ role: roleId }, 'name', {
+    skipPopulation: true
+  }).lean();
+  const features: FeatureUsingColumns[] = await Feature.find(
+    {
+      $or: [
+        { entity: roleId, entityType: 'Role' },
+        { entity: { $in: subroles.map((subrole) => subrole._id) }, entityType: 'Subrole' }
+      ],
+      ...filter
+    },
+    `name entity ${fields}`,
+    { skipPopulation: true }
+  ).lean();
+
+  return features.map((feature) => {
+    const subrole = subroles.find((entry) => entry._id.equals(feature.entity));
+    return { ...feature, label: subrole ? `${subrole.name}: ${feature.name}` : feature.name };
+  });
+};
+
+// Features whose uses or short rest regain count a column
 const FEATURE_USES: ColumnReference = {
   usedBy: 'features',
   find: async (roleId, columnIds) => {
-    const features: Array<{ name: string; uses?: { amount: Amount; shortRestRegain?: Amount } }> = await Feature.find(
-      {
-        entity: roleId,
-        entityType: 'Role',
-        $or: [{ 'uses.amount.column': { $in: columnIds } }, { 'uses.shortRestRegain.column': { $in: columnIds } }]
-      },
-      'name uses',
-      { skipPopulation: true }
-    ).lean();
+    const features = await findRoleFeatures(
+      roleId,
+      { $and: [{ $or: [{ 'uses.amount.column': { $in: columnIds } }, { 'uses.shortRestRegain.column': { $in: columnIds } }] }] },
+      'uses'
+    );
 
     return features.flatMap((feature) => {
       const columns = [feature.uses?.amount, feature.uses?.shortRestRegain]
         .filter((amount): amount is Amount => amount?.type === 'column')
         .map((amount) => amount.column!.toString());
-      return [...new Set(columns)].map((column) => ({ column, name: feature.name }));
+      return [...new Set(columns)].map((column) => ({ column, name: feature.label }));
     });
   }
 };
 
-// The role's feature choices whose count is a column, named "Feature: Choice"
+// Feature choices whose count is a column, named "Feature: Choice"
 const FEATURE_CHOICE_COUNTS: ColumnReference = {
   usedBy: 'feature choices',
   find: async (roleId, columnIds) => {
-    const features: Array<{ name: string; choices: Array<{ name: string; count: Amount }> }> = await Feature.find(
-      { entity: roleId, entityType: 'Role', 'choices.count.column': { $in: columnIds } },
-      'name choices.name choices.count',
-      { skipPopulation: true }
-    ).lean();
+    const features = await findRoleFeatures(roleId, { 'choices.count.column': { $in: columnIds } }, 'choices.name choices.count');
 
     return features.flatMap((feature) =>
-      feature.choices
+      (feature.choices ?? [])
         .filter((choice) => choice.count.type === 'column' && choice.count.column)
-        .map((choice) => ({ column: choice.count.column!.toString(), name: `${feature.name}: ${choice.name}` }))
+        .map((choice) => ({ column: choice.count.column!.toString(), name: `${feature.label}: ${choice.name}` }))
+    );
+  }
+};
+
+// Weapon Mastery counts that are a column (the Fighter's Weapon Mastery column)
+const FEATURE_WEAPON_MASTERY_COUNTS: ColumnReference = {
+  usedBy: 'weapon mastery counts',
+  find: async (roleId, columnIds) => {
+    const features = await findRoleFeatures(roleId, { 'weaponMastery.count.column': { $in: columnIds } }, 'weaponMastery');
+
+    return features.flatMap((feature) =>
+      feature.weaponMastery?.count.type === 'column' && feature.weaponMastery.count.column
+        ? [{ column: feature.weaponMastery.count.column.toString(), name: feature.label }]
+        : []
     );
   }
 };
@@ -69,7 +115,7 @@ const FEATURE_CHOICE_COUNTS: ColumnReference = {
  * Every field that can store a role column id. Removing a column that one of
  * these still uses is refused.
  */
-export const COLUMN_REFERENCES: ColumnReference[] = [FEATURE_USES, FEATURE_CHOICE_COUNTS];
+export const COLUMN_REFERENCES: ColumnReference[] = [FEATURE_USES, FEATURE_CHOICE_COUNTS, FEATURE_WEAPON_MASTERY_COUNTS];
 
 /**
  * The uses of the given columns of a role, one per column and kind of user

@@ -26,6 +26,11 @@ const ROLE_MULTICLASS_PROFICIENCIES: ItemReference = {
   path: 'multiclass.proficiencies.options',
   usedBy: 'roles (multiclassing)'
 };
+const SUBROLE_PROFICIENCIES: ItemReference = {
+  modelName: 'Subrole',
+  path: 'proficiencies.options',
+  usedBy: 'subroles'
+};
 const FEATURE_PROFICIENCIES: ItemReference = {
   modelName: 'Feature',
   path: 'proficiencies.options',
@@ -36,6 +41,7 @@ const PROFICIENCY_GRANTS: ItemReference[] = [
   RACE_TRAIT_PROFICIENCIES,
   ROLE_PROFICIENCIES,
   ROLE_MULTICLASS_PROFICIENCIES,
+  SUBROLE_PROFICIENCIES,
   FEATURE_PROFICIENCIES
 ];
 
@@ -50,6 +56,7 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
   'movement-types': [{ modelName: 'Race', path: 'movement.movementType', usedBy: 'races' }],
   'sense-types': [{ modelName: 'Race', path: 'senses.sense', usedBy: 'races' }],
   'damage-types': [
+    { modelName: 'Equipment', path: 'weapon.damage.damageType', usedBy: 'weapons' },
     { modelName: 'Race', path: 'resistances.damageType', usedBy: 'race resistances' },
     { modelName: 'Race', path: 'immunities.damageType', usedBy: 'race immunities' },
     { modelName: 'Race', path: 'vulnerabilities.damageType', usedBy: 'race vulnerabilities' }
@@ -59,17 +66,44 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     { modelName: 'Race', path: 'conditionImmunities.condition', usedBy: 'race condition immunities' },
     { modelName: 'Track', path: 'thresholds.conditions', usedBy: 'track thresholds' }
   ],
+  'weapon-categories': [
+    { modelName: 'SystemListItem', path: 'weaponCategory', usedBy: 'weapon proficiencies' },
+    { modelName: 'Equipment', path: 'weapon.category', usedBy: 'weapons' },
+    { modelName: 'Feature', path: 'weaponMastery.categories', usedBy: 'features (weapon mastery)' }
+  ],
+  'weapon-properties': [{ modelName: 'Equipment', path: 'weapon.properties.property', usedBy: 'weapons' }],
+  'mastery-properties': [{ modelName: 'Equipment', path: 'weapon.mastery', usedBy: 'weapons (mastery)' }],
   'weapon-proficiencies': PROFICIENCY_GRANTS,
+  'armor-categories': [
+    { modelName: 'SystemListItem', path: 'armorCategory', usedBy: 'armor proficiencies' },
+    { modelName: 'Equipment', path: 'armor.category', usedBy: 'armor' }
+  ],
   'armor-proficiencies': PROFICIENCY_GRANTS,
   'tool-groups': [
     { modelName: 'SystemListItem', path: 'group', usedBy: 'tool proficiencies' },
     { modelName: 'Race', path: 'traits.proficiencies.group', usedBy: 'race traits' },
     { modelName: 'Role', path: 'proficiencies.group', usedBy: 'roles' },
     { modelName: 'Role', path: 'multiclass.proficiencies.group', usedBy: 'roles (multiclassing)' },
+    { modelName: 'Subrole', path: 'proficiencies.group', usedBy: 'subroles' },
     { modelName: 'Feature', path: 'proficiencies.group', usedBy: 'features' }
   ],
-  'tool-proficiencies': PROFICIENCY_GRANTS
+  'tool-proficiencies': [
+    ...PROFICIENCY_GRANTS,
+    { modelName: 'Equipment', path: 'tool.proficiency', usedBy: 'tools' }
+  ],
+  'gear-categories': [{ modelName: 'Equipment', path: 'gear.category', usedBy: 'gear' }]
 };
+
+/**
+ * Every field that stores an Equipment id. Deleting an item refuses while
+ * another item still points at it.
+ */
+export const EQUIPMENT_REFERENCES: ItemReference[] = [
+  { modelName: 'Equipment', path: 'weapon.properties.ammunition', usedBy: 'weapons (ammunition)' },
+  { modelName: 'Equipment', path: 'tool.craft', usedBy: 'tools (craft)' },
+  { modelName: 'Equipment', path: 'pack.contents.item', usedBy: 'packs' },
+  { modelName: 'Role', path: 'startingEquipment.options.items.item', usedBy: 'roles (starting equipment)' }
+];
 
 /**
  * Every field that stores a Skill id. Saving a system's skills refuses to
@@ -89,7 +123,9 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Feature', path: 'uses.amount.ability', usedBy: 'features (uses)' },
   { modelName: 'Feature', path: 'uses.shortRestRegain.ability', usedBy: 'features (short rest regain)' },
   { modelName: 'Feature', path: 'choices.count.ability', usedBy: 'features (choice counts)' },
+  { modelName: 'Feature', path: 'weaponMastery.count.ability', usedBy: 'features (weapon mastery)' },
   { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
+  { modelName: 'Equipment', path: 'tool.ability', usedBy: 'tools' },
   { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
   // Retired from races but kept for future Backgrounds (not shown in the UI)
   { modelName: 'Race', path: 'abilityScoreBonuses.ability', usedBy: 'races (stored ability score bonuses)' }

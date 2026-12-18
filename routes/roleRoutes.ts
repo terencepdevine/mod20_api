@@ -3,12 +3,14 @@ import express from 'express';
 const roleController = require('../controllers/roleController');
 const authController = require('../controllers/authController');
 const featureRouter = require('./featureRoutes');
+const subroleRouter = require('./subroleRoutes');
 
 // Mounted at /systems/:systemSlug/roles
 const router = express.Router({ mergeParams: true });
 
-// Nest feature routes under roles
+// Nest feature and subrole routes under roles
 router.use('/:sectionSlug/features', featureRouter);
+router.use('/:sectionSlug/subroles', subroleRouter);
 
 router
   .route('/')

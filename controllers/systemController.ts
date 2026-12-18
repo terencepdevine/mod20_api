@@ -8,18 +8,20 @@ const Ability = require('../models/abilityModel');
 const Skill = require('../models/skillModel');
 const Language = require('../models/languageModel');
 const Role = require('../models/roleModel');
+const Subrole = require('../models/subroleModel');
 const Race = require('../models/raceModel');
 const Feature = require('../models/featureModel');
 const Trait = require('../models/traitModel');
 const SystemListItem = require('../models/systemListItemModel');
 const Track = require('../models/trackModel');
+const Equipment = require('../models/equipmentModel');
 
 // Utils
 import { seedSystemLists } from '../utils/seedSystemLists';
 import { seedAbilitiesAndSkills } from '../utils/seedAbilitiesAndSkills';
 import { deleteSystemMedia } from '../utils/mediaFiles';
 import { getPluralLabel, parseSystemLabels } from '../utils/systemLabels';
-import { fitRoleColumns, parseGameplaySettings } from '../utils/systemGameplay';
+import { fitRoleColumns, parseGameplaySettings, renameDistanceUnit } from '../utils/systemGameplay';
 import { assertNothingAboveLevel } from '../utils/levelLimits';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
@@ -61,6 +63,7 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
   // Delete all system-related data in parallel for better performance
   await Promise.all([
     Role.deleteMany({ system: systemId }),
+    Subrole.deleteMany({ system: systemId }),
     Race.deleteMany({ system: systemId }),
     Ability.deleteMany({ system: systemId }),
     Skill.deleteMany({ system: systemId }),
@@ -69,6 +72,7 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
     Trait.deleteMany({ system: systemId }),
     SystemListItem.deleteMany({ system: systemId }),
     Track.deleteMany({ system: systemId }),
+    Equipment.deleteMany({ system: systemId }),
     // Image and Pdf records plus their files on disk
     deleteSystemMedia(systemId),
     characterId ? SystemCharacter.deleteOne({ _id: characterId }) : Promise.resolve()
@@ -113,20 +117,19 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   // Max level and proficiency bonus; the hit point ability is seeded below
   const gameplaySettings = await parseGameplaySettings(gameplay, {});
 
-  // Merge gameplay data if provided
-  if (gameplay) {
-    systemData.gameplay = {
-      ...systemData.gameplay,
-      ...gameplay,
-      ...gameplaySettings,
-      hitPointAbility: null, // seeded with the abilities
-      // Abilities and skills are seeded below and edited through their own
-      // endpoints; languages are created below
-      abilities: [],
-      skills: [],
-      languages: []
-    };
-  }
+  // Gameplay settings (with their defaults: 5e coins, feet and pounds, ...)
+  // over anything else sent
+  systemData.gameplay = {
+    ...systemData.gameplay,
+    ...gameplay,
+    ...gameplaySettings,
+    hitPointAbility: null, // seeded with the abilities
+    // Abilities and skills are seeded below and edited through their own
+    // endpoints; languages are created below
+    abilities: [],
+    skills: [],
+    languages: []
+  };
 
   // Create the system first
   const system = await System.create(systemData);
@@ -273,6 +276,9 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
   // Update the system. A max level change also fits every role's class table
   // columns to it, in the same transaction.
   const maxLevelChanged = gameplaySettings.maxLevel !== existingSystem.gameplay?.maxLevel;
+  // A new distance unit abbreviation is rewritten into distance columns too
+  const oldDistanceUnit = existingSystem.gameplay?.units?.distance?.abbreviation;
+  const newDistanceUnit = gameplaySettings.units.distance.abbreviation;
   let system;
   const session = await mongoose.startSession();
   try {
@@ -284,6 +290,9 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
       );
       if (maxLevelChanged) {
         await fitRoleColumns(existingSystem._id, gameplaySettings.maxLevel, session);
+      }
+      if (oldDistanceUnit && oldDistanceUnit !== newDistanceUnit) {
+        await renameDistanceUnit(existingSystem._id, oldDistanceUnit, newDistanceUnit, session);
       }
     });
   } finally {
@@ -352,6 +361,15 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     };
   });
 
+  // Each role lists its subroles, by name
+  const subroles: Array<{ name: string; slug: string; role: Types.ObjectId }> = await Subrole.find(
+    { system: system._id },
+    'name slug role',
+    { skipPopulation: true }
+  )
+    .sort({ name: 1 })
+    .lean();
+
   const navigation = [
     {
       name: 'Introduction',
@@ -361,10 +379,16 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     {
       name: getPluralLabel(system.labels, 'role'),
       slug: 'roles',
-      children: system.character.roles.map((role: any) => ({
-        name: role.name,
-        slug: role.slug
-      }))
+      children: system.character.roles.map((role: any) => {
+        const children = subroles
+          .filter((subrole) => subrole.role.equals(role._id))
+          .map((subrole) => ({ name: subrole.name, slug: subrole.slug }));
+        return {
+          name: role.name,
+          slug: role.slug,
+          children: children.length > 0 ? children : undefined
+        };
+      })
     },
     {
       name: getPluralLabel(system.labels, 'race'),
@@ -377,7 +401,7 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
       children: []
     },
     {
-      name: 'Equipment',
+      name: getPluralLabel(system.labels, 'equipment'),
       slug: 'equipment',
       children: []
     }

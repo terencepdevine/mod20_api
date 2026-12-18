@@ -3,12 +3,13 @@ import express from 'express';
 const featureController = require('../controllers/featureController');
 const authController = require('../controllers/authController');
 
-// Mounted at /systems/:systemSlug/roles/:sectionSlug/features
+// Mounted at /systems/:systemSlug/roles/:sectionSlug/features and
+// /systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features
 const router = express.Router({ mergeParams: true });
 
 router
   .route('/')
-  .get(featureController.getFeaturesForRole)
+  .get(featureController.getFeatures)
   .post(authController.protect, authController.restrictTo('admin'), featureController.createFeature);
 
 // Before /:featureId, so "order" isn't read as a feature id

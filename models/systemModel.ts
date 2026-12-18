@@ -13,6 +13,13 @@ import {
   PROFICIENCY_BONUS_MAX,
   PROFICIENCY_BONUS_MIN
 } from '../utils/systemGameplay';
+import {
+  ABBREVIATION_MAX_LENGTH,
+  CURRENCY_NAME_MAX_LENGTH,
+  DEFAULT_UNITS,
+  MAX_CURRENCIES,
+  UNIT_NAME_MAX_LENGTH
+} from '../utils/currencyUnits';
 const setSlug = require('../utils/setSlug');
 const AppError = require('../utils/appError');
 
@@ -29,6 +36,32 @@ const systemIntroductionSchema = new Schema({
   featuredImageId: String,
   thumbnailImageId: String
 }, { _id: false });
+
+// A coin (SystemCurrency). Keeps its _id, sent as `id`: prices point at it.
+// Checked by parseCurrencies.
+const systemCurrencySchema = new Schema({
+  name: { type: String, required: true, trim: true, maxlength: CURRENCY_NAME_MAX_LENGTH },
+  abbreviation: { type: String, required: true, trim: true, maxlength: ABBREVIATION_MAX_LENGTH },
+  value: {
+    type: Number,
+    required: true,
+    min: [1, 'A currency value must be at least 1'],
+    validate: { validator: Number.isInteger, message: 'A currency value must be a whole number' }
+  }
+}, { toJSON: { virtuals: true }, toObject: { virtuals: true } });
+
+// A unit of measurement (SystemUnit), checked by parseUnits
+const systemUnitSchema = (fallback: { name: string; abbreviation: string }) =>
+  new Schema({
+    name: { type: String, required: true, trim: true, default: fallback.name, maxlength: UNIT_NAME_MAX_LENGTH },
+    abbreviation: {
+      type: String,
+      required: true,
+      trim: true,
+      default: fallback.abbreviation,
+      maxlength: ABBREVIATION_MAX_LENGTH
+    }
+  }, { _id: false });
 
 // SystemGameplay subdocument schema
 const systemGameplaySchema = new Schema({
@@ -67,6 +100,28 @@ const systemGameplaySchema = new Schema({
           message: `The multiclassing minimum score must be a whole number from ${MULTICLASS_SCORE_MIN} to ${MULTICLASS_SCORE_MAX}`
         }
       }
+    }, { _id: false }),
+    default: () => ({})
+  },
+  // Coins, from the smallest (SystemCurrency); parseGameplaySettings sets the
+  // 5e coins on a new system
+  currencies: {
+    type: [systemCurrencySchema],
+    default: [],
+    validate: {
+      validator: (currencies: unknown[]) => currencies.length <= MAX_CURRENCIES,
+      message: `A system can have at most ${MAX_CURRENCIES} currencies`
+    }
+  },
+  // The currency prices are shown in by default: one of currencies
+  displayCurrency: {
+    type: Schema.Types.ObjectId,
+    default: null
+  },
+  units: {
+    type: new Schema({
+      distance: { type: systemUnitSchema(DEFAULT_UNITS.distance), default: () => ({}) },
+      weight: { type: systemUnitSchema(DEFAULT_UNITS.weight), default: () => ({}) }
     }, { _id: false }),
     default: () => ({})
   },
@@ -126,7 +181,8 @@ const systemSchema = new Schema<SystemDocument>(
         {
           race: { type: entityLabelSchema },
           role: { type: entityLabelSchema },
-          subrole: { type: entityLabelSchema }
+          subrole: { type: entityLabelSchema },
+          equipment: { type: entityLabelSchema }
         },
         { _id: false }
       )

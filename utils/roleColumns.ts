@@ -19,44 +19,56 @@ export interface RoleColumnSaveData {
   values: string[];
 }
 
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A distance in the system's unit ("10 ft"), as stored, or null when it
+ * isn't one. The unit can follow with or without a space and end with a
+ * period ("10ft", "10 ft.").
+ */
+export const parseDistance = (value: string, unit: string): string | null => {
+  const match = new RegExp(`^(\\d{1,5})\\s*${escapeRegExp(unit)}\\.?$`, 'i').exec(value);
+  return match ? `${Number(match[1])} ${unit}` : null;
+};
+
 /**
  * Reads one value in a format and returns it as stored, or null when it isn't
  * valid. Values are trimmed; "" is no value at that level. Dice are stored in
- * lower case (1d6), distances as "N ft".
+ * lower case (1d6), distances with the system's distance unit ("10 ft").
  */
-const VALUE_PARSERS: Record<RoleColumnFormat, (value: string) => string | null> = {
+const VALUE_PARSERS: Record<RoleColumnFormat, (value: string, distanceUnit: string) => string | null> = {
   number: (value) => (/^\d{1,6}$/.test(value) ? String(Number(value)) : null),
   dice: (value) => {
     const match = /^([1-9]\d{0,2})d([1-9]\d{0,2})$/i.exec(value);
     return match ? `${match[1]}d${match[2]}` : null;
   },
   bonus: (value) => (/^[+-]\d{1,3}$/.test(value) ? value : null),
-  distance: (value) => {
-    const match = /^(\d{1,5})\s*ft\.?$/i.exec(value);
-    return match ? `${Number(match[1])} ft` : null;
-  },
+  distance: parseDistance,
   text: (value) => (value.length <= ROLE_COLUMN_TEXT_MAX_LENGTH ? value : null)
 };
 
-const FORMAT_HINTS: Record<RoleColumnFormat, string> = {
-  number: 'a whole number of 0 or more',
-  dice: 'dice such as 1d6',
-  bonus: 'a bonus such as +2 or -1',
-  distance: 'a distance such as 10 ft',
-  text: `text of ${ROLE_COLUMN_TEXT_MAX_LENGTH} characters or fewer`
-};
+const formatHint = (format: RoleColumnFormat, distanceUnit: string): string =>
+  ({
+    number: 'a whole number of 0 or more',
+    dice: 'dice such as 1d6',
+    bonus: 'a bonus such as +2 or -1',
+    distance: `a distance such as 10 ${distanceUnit}`,
+    text: `text of ${ROLE_COLUMN_TEXT_MAX_LENGTH} characters or fewer`
+  })[format];
 
 /**
  * Validates a role's class table columns (RoleColumnInput) and returns them
  * ready to store, in the order sent. At most MAX_ROLE_COLUMNS; names 1-40
  * characters and unique within the role (ignoring case); one value per level
  * up to maxLevel, each valid for the column's format or "" for none. An id
- * keeps an existing column, so it must be one of existingIds.
+ * keeps an existing column, so it must be one of existingIds. Distances use
+ * the system's distance unit abbreviation (distanceUnit).
  */
 export const parseRoleColumns = (
   raw: unknown,
   maxLevel: number,
-  existingIds: string[]
+  existingIds: string[],
+  distanceUnit: string
 ): RoleColumnSaveData[] => {
   if (!Array.isArray(raw)) throw new AppError('columns must be a list', 400);
   if (raw.length > MAX_ROLE_COLUMNS) {
@@ -101,10 +113,10 @@ export const parseRoleColumns = (
       }
       const trimmed = value.trim();
       if (!trimmed) return '';
-      const parsed = VALUE_PARSERS[columnFormat](trimmed);
+      const parsed = VALUE_PARSERS[columnFormat](trimmed, distanceUnit);
       if (parsed === null) {
         throw new AppError(
-          `${label}, level ${valueIndex + 1}: "${trimmed}" is not ${FORMAT_HINTS[columnFormat]}`,
+          `${label}, level ${valueIndex + 1}: "${trimmed}" is not ${formatHint(columnFormat, distanceUnit)}`,
           400
         );
       }

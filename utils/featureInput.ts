@@ -1,8 +1,16 @@
 import { Types } from 'mongoose';
-import { FeatureUsesInput, ProficiencyGrantInput, ScalingAmountInput, TraitRecharge } from '@mod20/types';
+import {
+  FeatureUsesInput,
+  FeatureWeaponMasteryInput,
+  ProficiencyGrantInput,
+  ScalingAmountInput,
+  TraitRecharge,
+  WeaponKind
+} from '@mod20/types';
 import { hasRichText } from './richText';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { parseScalingAmount } from './scalingAmount';
+import { assertSystemListItems } from './systemListRefs';
 
 const AppError = require('./appError');
 
@@ -12,6 +20,7 @@ export const MAX_CHOICE_OPTIONS = 60;
 export const CHOICE_NAME_MAX_LENGTH = 80;
 export const PREREQUISITE_MAX_LENGTH = 200;
 const OPTION_DESCRIPTION_MAX_LENGTH = 20000;
+const WEAPON_KINDS: WeaponKind[] = ['melee', 'ranged'];
 
 /**
  * A choice ready to store. Choices and options sent with an id keep it as
@@ -25,15 +34,16 @@ export interface FeatureChoiceSaveData {
 }
 
 /**
- * A role feature's level: a whole number from 1 to the system's max level.
+ * A feature's level: a whole number from minLevel (1 for role features, the
+ * role's subrole level for subrole features) to the system's max level.
  * Create, update and reorder all use this check.
  */
-export const parseLevel = (level: unknown, maxLevel: number, label = 'Feature level'): number => {
+export const parseLevel = (level: unknown, maxLevel: number, label = 'Feature level', minLevel = 1): number => {
   if (level === undefined || level === null || level === '') {
-    throw new AppError('Role features must have a level', 400);
+    throw new AppError('Role and subrole features must have a level', 400);
   }
-  if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
-    throw new AppError(`${label} must be a whole number from 1 to ${maxLevel}`, 400);
+  if (!Number.isInteger(level) || (level as number) < minLevel || (level as number) > maxLevel) {
+    throw new AppError(`${label} must be a whole number from ${minLevel} to ${maxLevel}`, 400);
   }
   return level as number;
 };
@@ -56,13 +66,17 @@ export interface FeatureChanges {
     improves?: string;
     showInTable?: boolean;
     choices?: FeatureChoiceSaveData[];
+    weaponMastery?: FeatureWeaponMasteryInput;
   };
-  $unset: { description?: ''; uses?: ''; improves?: '' };
+  $unset: { description?: ''; uses?: ''; improves?: ''; weaponMastery?: '' };
 }
 
-interface FeatureOwnerContext {
+export interface FeatureOwnerContext {
   systemId: Types.ObjectId;
   maxLevel: number;
+  // The lowest level a feature can have: 1 for a role, the role's subrole
+  // level for a subrole
+  minLevel: number;
   // Ids of the owning role's class table columns (column amounts)
   columnIds: string[];
 }
@@ -198,10 +212,38 @@ const parseFeatureChoices = async (raw: unknown, context: FeatureOwnerContext): 
 };
 
 /**
+ * Validates the Weapon Mastery a feature grants: a count (a ScalingAmount,
+ * such as a Weapon Mastery column), 1 or more distinct weapon categories of
+ * the system, and optionally only melee or only ranged weapons
+ */
+export const parseFeatureWeaponMastery = async (
+  raw: unknown,
+  { systemId, columnIds }: FeatureOwnerContext
+): Promise<FeatureWeaponMasteryInput> => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AppError('weaponMastery must be { count, categories, kind? } or null', 400);
+  }
+  const { count, categories, kind } = raw as Record<string, unknown>;
+  if (!Array.isArray(categories) || categories.length === 0) {
+    throw new AppError('Weapon Mastery needs at least one weapon category', 400);
+  }
+  await assertSystemListItems(systemId, 'weapon-categories', categories, 'weaponMastery.categories');
+  if (kind !== undefined && !WEAPON_KINDS.includes(kind as WeaponKind)) {
+    throw new AppError('weaponMastery.kind must be "melee" or "ranged"', 400);
+  }
+
+  return {
+    count: await parseScalingAmount(count, { systemId, columnIds, label: 'weaponMastery.count' }),
+    categories: categories as string[],
+    ...(kind !== undefined && { kind: kind as WeaponKind })
+  };
+};
+
+/**
  * Validates a feature create or update body (FeatureInput). Only the fields
  * below are read (entity, entityType and system come from the URL). A create
  * needs a name and a level. A description must be rich text; an empty editor
- * ("<p></p>") or null clears it, as null clears uses and improves. Name
+ * ("<p></p>") or null clears it, as null clears uses, improves and weaponMastery. Name
  * length is checked by the model; that improves is an earlier feature of the
  * same owner, and that choice option levels are at least the feature's, are
  * checked by the controller (it needs the owner's stored features).
@@ -230,7 +272,9 @@ export const parseFeatureInput = async (
     else changes.$unset.description = '';
   }
 
-  if (input.level !== undefined || !partial) changes.$set.level = parseLevel(input.level, context.maxLevel);
+  if (input.level !== undefined || !partial) {
+    changes.$set.level = parseLevel(input.level, context.maxLevel, 'Feature level', context.minLevel);
+  }
   if (input.order !== undefined) changes.$set.order = parseOrder(input.order);
 
   if (input.uses === null) changes.$unset.uses = '';
@@ -250,6 +294,11 @@ export const parseFeatureInput = async (
   }
 
   if (input.choices !== undefined) changes.$set.choices = await parseFeatureChoices(input.choices, context);
+
+  if (input.weaponMastery === null) changes.$unset.weaponMastery = '';
+  else if (input.weaponMastery !== undefined) {
+    changes.$set.weaponMastery = await parseFeatureWeaponMastery(input.weaponMastery, context);
+  }
 
   if (input.showInTable !== undefined) {
     if (typeof input.showInTable !== 'boolean') throw new AppError('showInTable must be true or false', 400);

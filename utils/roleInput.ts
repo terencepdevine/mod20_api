@@ -4,6 +4,7 @@ import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
 import { parseRoleColumns, RoleColumnSaveData } from './roleColumns';
 import { findColumnReferences } from './columnReferences';
+import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
 
 const Ability = require('../models/abilityModel');
 const AppError = require('./appError');
@@ -11,6 +12,9 @@ const AppError = require('./appError');
 export const ROLE_HIT_DICE: RoleHitDie[] = [4, 6, 8, 10, 12];
 export const PRIMARY_ABILITY_MODES: PrimaryAbilityMode[] = ['all', 'any'];
 export const MAX_PRIMARY_ABILITIES = 3;
+// The level a subrole is chosen at when not set (5e: 3), or the system's
+// max level when that is lower
+export const DEFAULT_SUBROLE_LEVEL = 3;
 
 // Abilities and how they combine, as stored (primary abilities, multiclass
 // prerequisites)
@@ -27,6 +31,7 @@ export interface RoleSaveData {
   name?: string;
   introduction?: string;
   hitDie?: RoleHitDie;
+  subroleLevel?: number;
   primaryAbilities?: AbilitySet;
   multiclass?: { prerequisites?: AbilitySet; proficiencies: ProficiencyGrantInput[] };
   savingThrows?: Types.ObjectId[];
@@ -35,6 +40,8 @@ export interface RoleSaveData {
   images?: OrderedImage[];
   backgroundImageId?: string | null;
   characterSheets?: DownloadableFileType[];
+  // null removes it
+  startingEquipment?: StartingEquipmentSaveData | null;
 }
 
 interface ParseRoleOptions {
@@ -42,11 +49,15 @@ interface ParseRoleOptions {
   partial: boolean;
   // The system's max level: class table columns have one value per level
   maxLevel: number;
+  // The system's distance unit abbreviation, for distance columns ("ft")
+  distanceUnit: string;
   // The stored role, for an update: its columns are the ones a request can
   // keep by id, and those it leaves out must not be in use
+  // Its starting equipment options are the ones a request can keep by id.
   stored?: {
     id: Types.ObjectId;
     columns: Array<{ id: string; name: string }>;
+    startingEquipmentOptionIds: string[];
   };
 }
 
@@ -125,7 +136,7 @@ const parseAbilitySet = async (systemId: Types.ObjectId, raw: unknown, field: st
 export const parseRoleInput = async (
   body: unknown,
   systemId: Types.ObjectId,
-  { partial, maxLevel, stored }: ParseRoleOptions
+  { partial, maxLevel, distanceUnit, stored }: ParseRoleOptions
 ): Promise<RoleSaveData> => {
   const input = (body ?? {}) as Record<string, unknown>;
   const has = (field: string) => input[field] !== undefined;
@@ -148,6 +159,18 @@ export const parseRoleInput = async (
       throw new AppError(`hitDie must be one of ${ROLE_HIT_DICE.join(', ')}`, 400);
     }
     data.hitDie = input.hitDie as RoleHitDie;
+  }
+
+  // The level the subrole is chosen at. A new role without one gets the
+  // default, within the system's max level.
+  if (has('subroleLevel')) {
+    const level = input.subroleLevel;
+    if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+      throw new AppError(`subroleLevel must be a whole number from 1 to ${maxLevel}`, 400);
+    }
+    data.subroleLevel = level as number;
+  } else if (!partial) {
+    data.subroleLevel = Math.min(DEFAULT_SUBROLE_LEVEL, maxLevel);
   }
 
   if (has('primaryAbilities')) {
@@ -183,7 +206,7 @@ export const parseRoleInput = async (
   // Columns left out are removed, unless something still uses them
   if (has('columns')) {
     const storedIds = stored?.columns.map((column) => column.id) ?? [];
-    data.columns = parseRoleColumns(input.columns, maxLevel, storedIds);
+    data.columns = parseRoleColumns(input.columns, maxLevel, storedIds, distanceUnit);
     if (stored) await assertRemovedColumnsUnused(stored, data.columns);
   }
 
@@ -198,6 +221,17 @@ export const parseRoleInput = async (
   }
 
   if (has('characterSheets')) data.characterSheets = parseCharacterSheets(input.characterSheets);
+
+  // Options to choose from: "(A) Chain Mail, ... and 4 GP; or (B) 155 GP"
+  if (input.startingEquipment === null) {
+    data.startingEquipment = null;
+  } else if (has('startingEquipment')) {
+    data.startingEquipment = await parseStartingEquipment(
+      input.startingEquipment,
+      systemId,
+      stored?.startingEquipmentOptionIds
+    );
+  }
 
   return data;
 };

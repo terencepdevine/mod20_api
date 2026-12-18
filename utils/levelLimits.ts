@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 const Feature = require('../models/featureModel');
 const Race = require('../models/raceModel');
 const Role = require('../models/roleModel');
+const Subrole = require('../models/subroleModel');
 const Trait = require('../models/traitModel');
 const AppError = require('./appError');
 
@@ -31,6 +32,46 @@ const ROLE_FEATURES: LevelUsage = {
       await Role.find({ _id: { $in: features.map((feature) => feature.entity) } }, 'name', { skipPopulation: true }).lean()
     );
     return features.map((feature) => `${roleName(feature.entity)}: "${feature.name}" (level ${feature.level})`);
+  }
+};
+
+/**
+ * Names the owners of role and subrole features for messages: "Fighter" for
+ * a role, "Fighter: Champion" for a subrole
+ */
+const featureOwnerNames = async (features: Array<{ entity: Types.ObjectId; entityType: string }>) => {
+  const subroles: Array<{ _id: Types.ObjectId; name: string; role: Types.ObjectId }> = await Subrole.find(
+    { _id: { $in: features.filter((f) => f.entityType === 'Subrole').map((f) => f.entity) } },
+    'name role',
+    { skipPopulation: true }
+  ).lean();
+  const roleIds = [
+    ...features.filter((f) => f.entityType === 'Role').map((f) => f.entity),
+    ...subroles.map((subrole) => subrole.role)
+  ];
+  const roleName = nameById(await Role.find({ _id: { $in: roleIds } }, 'name', { skipPopulation: true }).lean());
+
+  return (feature: { entity: Types.ObjectId; entityType: string }) => {
+    if (feature.entityType === 'Role') return roleName(feature.entity);
+    const subrole = subroles.find((entry) => entry._id.equals(feature.entity));
+    return subrole ? `${roleName(subrole.role)}: ${subrole.name}` : 'Unknown';
+  };
+};
+
+const SUBROLE_FEATURES: LevelUsage = {
+  label: 'Subrole features',
+  findAbove: async (systemId, maxLevel) => {
+    const features: Array<{ name: string; level: number; entity: Types.ObjectId; entityType: string }> =
+      await Feature.find(
+        { system: systemId, entityType: 'Subrole', level: { $gt: maxLevel } },
+        'name level entity entityType',
+        { skipPopulation: true }
+      )
+        .sort({ level: 1 })
+        .lean();
+    if (!features.length) return [];
+    const ownerName = await featureOwnerNames(features);
+    return features.map((feature) => `${ownerName(feature)}, "${feature.name}" (level ${feature.level})`);
   }
 };
 
@@ -75,29 +116,47 @@ const RACE_LINEAGE_OPTIONS: LevelUsage = {
   }
 };
 
-const ROLE_FEATURE_CHOICE_OPTIONS: LevelUsage = {
-  label: 'Role feature choice options',
+const ROLE_SUBROLE_LEVELS: LevelUsage = {
+  label: 'Role subrole levels',
+  findAbove: async (systemId, maxLevel) => {
+    const roles: Array<{ name: string; subroleLevel: number }> = await Role.find(
+      { system: systemId, subroleLevel: { $gt: maxLevel } },
+      'name subroleLevel',
+      { skipPopulation: true }
+    )
+      .sort({ name: 1 })
+      .lean();
+    return roles.map((role) => `${role.name} (level ${role.subroleLevel})`);
+  }
+};
+
+// Choice options of role and subrole features
+const FEATURE_CHOICE_OPTIONS: LevelUsage = {
+  label: 'Feature choice options',
   findAbove: async (systemId, maxLevel) => {
     const features: Array<{
       name: string;
       entity: Types.ObjectId;
+      entityType: string;
       choices: Array<{ name: string; options: Array<{ name: string; minLevel?: number }> }>;
     }> = await Feature.find(
-      { system: systemId, entityType: 'Role', 'choices.options.minLevel': { $gt: maxLevel } },
-      'name entity choices.name choices.options.name choices.options.minLevel',
+      {
+        system: systemId,
+        entityType: { $in: ['Role', 'Subrole'] },
+        'choices.options.minLevel': { $gt: maxLevel }
+      },
+      'name entity entityType choices.name choices.options.name choices.options.minLevel',
       { skipPopulation: true }
     ).lean();
     if (!features.length) return [];
-    const roleName = nameById(
-      await Role.find({ _id: { $in: features.map((feature) => feature.entity) } }, 'name', { skipPopulation: true }).lean()
-    );
+    const ownerName = await featureOwnerNames(features);
     return features.flatMap((feature) =>
       feature.choices.flatMap((choice) =>
         choice.options
           .filter((option) => (option.minLevel ?? 0) > maxLevel)
           .map(
             (option) =>
-              `${roleName(feature.entity)}: ${feature.name}, ${choice.name}, "${option.name}" (level ${option.minLevel})`
+              `${ownerName(feature)}: ${feature.name}, ${choice.name}, "${option.name}" (level ${option.minLevel})`
           )
       )
     );
@@ -108,7 +167,14 @@ const ROLE_FEATURE_CHOICE_OPTIONS: LevelUsage = {
  * Everything gained at a level. Add new level-gated data here (class table
  * columns, subrole levels, ...) so lowering a max level checks it too.
  */
-const LEVEL_USAGES: LevelUsage[] = [ROLE_FEATURES, ROLE_FEATURE_CHOICE_OPTIONS, RACE_TRAITS, RACE_LINEAGE_OPTIONS];
+const LEVEL_USAGES: LevelUsage[] = [
+  ROLE_SUBROLE_LEVELS,
+  ROLE_FEATURES,
+  SUBROLE_FEATURES,
+  FEATURE_CHOICE_OPTIONS,
+  RACE_TRAITS,
+  RACE_LINEAGE_OPTIONS
+];
 
 /**
  * Throws a 400 listing everything in the system above maxLevel, by kind:
