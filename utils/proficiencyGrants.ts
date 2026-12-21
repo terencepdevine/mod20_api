@@ -2,21 +2,30 @@ import { Types } from 'mongoose';
 import { ExpertiseCategory, ProficiencyCategory, ProficiencyGrantInput, SystemListKind } from '@mod20/types';
 
 const Skill = require('../models/skillModel');
+const Language = require('../models/languageModel');
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('./appError');
 
-// The system list each non-skill category picks from
-const PROFICIENCY_LIST_KINDS: Record<Exclude<ProficiencyCategory, 'skill'>, SystemListKind> = {
+// The system list each list category picks from
+const PROFICIENCY_LIST_KINDS: Record<Exclude<ProficiencyCategory, 'skill' | 'language'>, SystemListKind> = {
   weapon: 'weapon-proficiencies',
   armor: 'armor-proficiencies',
   tool: 'tool-proficiencies'
+};
+
+// The list a choice can offer a group from instead of options: "Choose 3
+// Musical Instruments", "Choose 2 Standard languages"
+const GROUP_KINDS: Partial<Record<ProficiencyCategory, { kind: SystemListKind; name: string }>> = {
+  tool: { kind: 'tool-groups', name: 'tool groups' },
+  language: { kind: 'language-categories', name: 'language categories' }
 };
 
 const CATEGORY_NAMES: Record<ProficiencyCategory, string> = {
   skill: 'skills',
   weapon: 'weapon proficiencies',
   armor: 'armor proficiencies',
-  tool: 'tool proficiencies'
+  tool: 'tool proficiencies',
+  language: 'languages'
 };
 
 const EXPERTISE_CATEGORIES: readonly ExpertiseCategory[] = ['skill', 'tool'];
@@ -37,7 +46,9 @@ const findOptions = (
 ): Promise<Array<{ _id: Types.ObjectId; name: string }>> =>
   category === 'skill'
     ? Skill.find({ _id: { $in: ids }, system: systemId }, 'name', { skipPopulation: true })
-    : SystemListItem.find({ _id: { $in: ids }, system: systemId, kind: PROFICIENCY_LIST_KINDS[category] }, 'name');
+    : category === 'language'
+      ? Language.find({ _id: { $in: ids }, system: systemId }, 'name')
+      : SystemListItem.find({ _id: { $in: ids }, system: systemId, kind: PROFICIENCY_LIST_KINDS[category] }, 'name');
 
 /**
  * Validates a list of ProficiencyGrantInput and returns it ready to store.
@@ -45,7 +56,8 @@ const findOptions = (
  * category. A fixed grant has at least one option. A choice has a whole count
  * of at least 1, and with options, fewer than their number (picking all of
  * them is a fixed grant). A tool choice can offer one of the system's tool
- * groups instead of options. Expertise is for skill and tool grants only.
+ * groups instead of options, and a language choice one of its language
+ * categories. Expertise is for skill and tool grants only.
  * An item is granted outright (proficiency or expertise) by at most one
  * fixed grant. position prefixes messages, e.g. "Trait 2".
  */
@@ -67,7 +79,7 @@ export const parseProficiencyGrants = async (
     const label = `${position}, proficiency ${index + 1}`;
 
     if (!isCategory(category)) {
-      throw new AppError(`${label}: category must be skill, weapon, armor or tool`, 400);
+      throw new AppError(`${label}: category must be skill, weapon, armor, tool or language`, 400);
     }
     const ids = Array.isArray(options) ? options : null;
     if (
@@ -92,15 +104,16 @@ export const parseProficiencyGrants = async (
     const extras = { ...(expertise && { expertise: true }) };
 
     if (group !== undefined && group !== null) {
-      if (category !== 'tool' || type !== 'choice') {
-        throw new AppError(`${label}: only a tool choice can offer a tool group`, 400);
+      const groupKind = GROUP_KINDS[category];
+      if (!groupKind || type !== 'choice') {
+        throw new AppError(`${label}: only a tool or language choice can offer a group`, 400);
       }
-      if (ids.length) throw new AppError(`${label}: offer either options or a tool group, not both`, 400);
+      if (ids.length) throw new AppError(`${label}: offer either options or a group, not both`, 400);
       const isGroup =
         typeof group === 'string' &&
         Types.ObjectId.isValid(group) &&
-        (await SystemListItem.exists({ _id: group, system: systemId, kind: 'tool-groups' }));
-      if (!isGroup) throw new AppError(`${label}: the group must be one of this system's tool groups`, 400);
+        (await SystemListItem.exists({ _id: group, system: systemId, kind: groupKind.kind }));
+      if (!isGroup) throw new AppError(`${label}: the group must be one of this system's ${groupKind.name}`, 400);
     }
 
     if (type === 'fixed') {
@@ -136,5 +149,21 @@ export const parseProficiencyGrants = async (
     }
   }
 
+  return grants;
+};
+
+/**
+ * Validates a system's starting languages (gameplay.startingLanguages): the
+ * languages every character knows, as language grants only
+ */
+export const parseStartingLanguages = async (
+  raw: unknown,
+  systemId: Types.ObjectId
+): Promise<ProficiencyGrantInput[]> => {
+  const grants = await parseProficiencyGrants(raw, systemId, 'Starting languages');
+  const other = grants.findIndex((grant) => grant.category !== 'language');
+  if (other !== -1) {
+    throw new AppError(`Starting languages, proficiency ${other + 1}: starting languages grant languages only`, 400);
+  }
   return grants;
 };

@@ -9,6 +9,8 @@ import {
 } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { scalingAmountSchema } from './schemas/scalingAmountSchema';
+import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
+import { MAX_FEAT_GRANTS } from '../utils/featGrants';
 import {
   CHOICE_NAME_MAX_LENGTH,
   MAX_CHOICE_OPTIONS,
@@ -17,7 +19,7 @@ import {
   RECHARGES
 } from '../utils/featureInput';
 
-const FEATURE_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole', 'Race'];
+const FEATURE_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole', 'Race', 'Feat', 'Background'];
 // Owners whose features are gained at a level
 const LEVELLED_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole'];
 
@@ -38,6 +40,7 @@ export interface FeatureDocument
     | 'improves'
     | 'choices'
     | 'weaponMastery'
+    | 'featGrants'
     | 'createdAt'
     | 'updatedAt'
   > {
@@ -61,6 +64,12 @@ export interface FeatureDocument
     categories: Types.ObjectId[];
     kind?: WeaponKind;
   };
+  featGrants: Array<{
+    type: 'fixed' | 'choice';
+    feats?: Types.ObjectId[];
+    count?: ScalingAmount<Types.ObjectId>;
+    categories?: Types.ObjectId[];
+  }>;
 }
 
 // Choices a feature offers (FeatureChoice in @mod20/types). Choices and
@@ -179,7 +188,16 @@ const featureSchema = new Schema<FeatureDocument>(
         message: `A feature can offer at most ${MAX_FEATURE_CHOICES} choices`
       }
     },
-    weaponMastery: featureWeaponMasterySchema
+    weaponMastery: featureWeaponMasterySchema,
+    // Feats the feature grants (FeatGrant), checked by parseFeatGrants
+    featGrants: {
+      type: [featGrantSchema],
+      default: [],
+      validate: {
+        validator: (grants: unknown[]) => grants.length <= MAX_FEAT_GRANTS,
+        message: `A feature can grant at most ${MAX_FEAT_GRANTS} feats`
+      }
+    }
   },
   {
     timestamps: true,
@@ -208,6 +226,7 @@ featureSchema.pre(/^find/, function (this: any, next: () => void) {
   })
     // Skills or list items, by each grant's category, and tool groups
     .populate({ path: 'proficiencies.options proficiencies.group weaponMastery.categories', select: 'name description' });
+  for (const options of featGrantPopulates('featGrants')) this.populate(options);
   next();
 });
 

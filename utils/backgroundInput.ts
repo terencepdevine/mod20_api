@@ -1,0 +1,119 @@
+import { Types } from 'mongoose';
+import { AbilityScoreIncreaseInput, DownloadableFileType, FeatGrantInput, ProficiencyGrantInput } from '@mod20/types';
+import { parseAbilityScoreIncrease } from './abilityScoreIncrease';
+import { parseFeatGrants } from './featGrants';
+import { parseProficiencyGrants } from './proficiencyGrants';
+import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
+import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
+
+const AppError = require('./appError');
+
+export const BACKGROUND_NAME_MIN_LENGTH = 2;
+export const BACKGROUND_NAME_MAX_LENGTH = 60;
+
+/**
+ * What a background create or update may save, as a Mongo update: fields left
+ * out of the request are left out, so an update keeps their stored values.
+ * abilityScoreIncrease, startingEquipment and backgroundImageId: null unsets
+ * them.
+ */
+export interface BackgroundChanges {
+  $set: {
+    name?: string;
+    introduction?: string;
+    abilityScoreIncrease?: AbilityScoreIncreaseInput;
+    featGrants?: FeatGrantInput[];
+    proficiencies?: ProficiencyGrantInput[];
+    startingEquipment?: StartingEquipmentSaveData;
+    images?: OrderedImage[];
+    backgroundImageId?: string;
+    characterSheets?: DownloadableFileType[];
+  };
+  $unset: { abilityScoreIncrease?: ''; startingEquipment?: ''; backgroundImageId?: '' };
+}
+
+type Fields = Record<string, unknown>;
+
+/**
+ * Validates a background create or update body (BackgroundInput) against its
+ * system. Only the fields below are read; anything else (slug, system, _id,
+ * timestamps, features) is ignored. A create needs a name. Feat grant counts
+ * can't count class table columns (a background has none). The controller
+ * checks the name is free.
+ */
+export const parseBackgroundInput = async (
+  body: unknown,
+  systemId: Types.ObjectId,
+  // The stored background, for an update: its starting equipment options are
+  // the ones a request can keep by id
+  stored?: { startingEquipmentOptionIds: string[] }
+): Promise<BackgroundChanges> => {
+  const input = (body ?? {}) as Fields;
+  const has = (field: string) => input[field] !== undefined;
+  const changes: BackgroundChanges = { $set: {}, $unset: {} };
+
+  if (has('name')) {
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (name.length < BACKGROUND_NAME_MIN_LENGTH || name.length > BACKGROUND_NAME_MAX_LENGTH) {
+      throw new AppError(
+        `A background name must have ${BACKGROUND_NAME_MIN_LENGTH} to ${BACKGROUND_NAME_MAX_LENGTH} characters`,
+        400
+      );
+    }
+    changes.$set.name = name;
+  } else if (!stored) {
+    throw new AppError('A background must have a name', 400);
+  }
+
+  if (has('introduction')) {
+    if (typeof input.introduction !== 'string') throw new AppError('introduction must be text', 400);
+    changes.$set.introduction = input.introduction;
+  }
+
+  // 2024: three listed abilities, 3 points, at most 2 per ability, up to 20
+  if (input.abilityScoreIncrease === null) {
+    changes.$unset.abilityScoreIncrease = '';
+  } else if (has('abilityScoreIncrease')) {
+    changes.$set.abilityScoreIncrease = await parseAbilityScoreIncrease(
+      input.abilityScoreIncrease,
+      systemId,
+      'abilityScoreIncrease'
+    );
+  }
+
+  // 2024: one fixed Origin feat
+  if (has('featGrants')) {
+    changes.$set.featGrants = await parseFeatGrants(input.featGrants, systemId, 'Background');
+  }
+
+  // 2024: two fixed skills and a tool (fixed, or a choice from a tool group)
+  if (has('proficiencies')) {
+    changes.$set.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Background');
+  }
+
+  // 2024: "(A) items and some GP; or (B) 50 GP"
+  if (input.startingEquipment === null) {
+    changes.$unset.startingEquipment = '';
+  } else if (has('startingEquipment')) {
+    changes.$set.startingEquipment = await parseStartingEquipment(
+      input.startingEquipment,
+      systemId,
+      stored?.startingEquipmentOptionIds
+    );
+  }
+
+  if (has('images')) changes.$set.images = parseOrderedImages(input.images);
+
+  if (input.backgroundImageId === null || input.backgroundImageId === '') {
+    changes.$unset.backgroundImageId = '';
+  } else if (has('backgroundImageId')) {
+    if (typeof input.backgroundImageId !== 'string') {
+      throw new AppError('backgroundImageId must be an image id or null', 400);
+    }
+    changes.$set.backgroundImageId = input.backgroundImageId;
+  }
+
+  if (has('characterSheets')) changes.$set.characterSheets = parseCharacterSheets(input.characterSheets);
+
+  return changes;
+};

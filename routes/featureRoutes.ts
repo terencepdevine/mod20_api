@@ -3,8 +3,10 @@ import express from 'express';
 const featureController = require('../controllers/featureController');
 const authController = require('../controllers/authController');
 
-// Mounted at /systems/:systemSlug/roles/:sectionSlug/features and
-// /systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features
+// Mounted at /systems/:systemSlug/roles/:sectionSlug/features,
+// /systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features,
+// /systems/:systemSlug/feats/:featSlug/features and
+// /systems/:systemSlug/backgrounds/:backgroundSlug/features
 const router = express.Router({ mergeParams: true });
 
 router

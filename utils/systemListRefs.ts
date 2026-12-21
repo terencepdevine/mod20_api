@@ -36,14 +36,50 @@ const FEATURE_PROFICIENCIES: ItemReference = {
   path: 'proficiencies.options',
   usedBy: 'features'
 };
+const FEAT_PROFICIENCIES: ItemReference = {
+  modelName: 'Feat',
+  path: 'proficiencies.options',
+  usedBy: 'feats'
+};
+const BACKGROUND_PROFICIENCIES: ItemReference = {
+  modelName: 'Background',
+  path: 'proficiencies.options',
+  usedBy: 'backgrounds'
+};
 // Everything that grants proficiencies
 const PROFICIENCY_GRANTS: ItemReference[] = [
   RACE_TRAIT_PROFICIENCIES,
   ROLE_PROFICIENCIES,
   ROLE_MULTICLASS_PROFICIENCIES,
   SUBROLE_PROFICIENCIES,
-  FEATURE_PROFICIENCIES
+  FEATURE_PROFICIENCIES,
+  FEAT_PROFICIENCIES,
+  BACKGROUND_PROFICIENCIES
 ];
+// The languages every character of the system knows
+const SYSTEM_STARTING_LANGUAGES: ItemReference = {
+  modelName: 'System',
+  path: 'gameplay.startingLanguages.options',
+  usedBy: 'the system (starting languages)'
+};
+// Groups proficiency choices offer instead of options: tool groups and
+// language categories
+const PROFICIENCY_GRANT_GROUPS: ItemReference[] = [
+  { modelName: 'Race', path: 'traits.proficiencies.group', usedBy: 'race traits' },
+  { modelName: 'Role', path: 'proficiencies.group', usedBy: 'roles' },
+  { modelName: 'Role', path: 'multiclass.proficiencies.group', usedBy: 'roles (multiclassing)' },
+  { modelName: 'Subrole', path: 'proficiencies.group', usedBy: 'subroles' },
+  { modelName: 'Feature', path: 'proficiencies.group', usedBy: 'features' },
+  { modelName: 'Feat', path: 'proficiencies.group', usedBy: 'feats' },
+  { modelName: 'Background', path: 'proficiencies.group', usedBy: 'backgrounds' },
+  { modelName: 'System', path: 'gameplay.startingLanguages.group', usedBy: 'the system (starting languages)' }
+];
+// Weapon, armor or tool proficiencies a feat needs ("Medium Armor training")
+const FEAT_PREREQUISITE_PROFICIENCIES: ItemReference = {
+  modelName: 'Feat',
+  path: 'prerequisites.proficiencies',
+  usedBy: 'feats (prerequisites)'
+};
 
 /**
  * Every field that stores an id from a system list, by list kind. Saving a
@@ -73,26 +109,47 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
   ],
   'weapon-properties': [{ modelName: 'Equipment', path: 'weapon.properties.property', usedBy: 'weapons' }],
   'mastery-properties': [{ modelName: 'Equipment', path: 'weapon.mastery', usedBy: 'weapons (mastery)' }],
-  'weapon-proficiencies': PROFICIENCY_GRANTS,
+  'weapon-proficiencies': [...PROFICIENCY_GRANTS, FEAT_PREREQUISITE_PROFICIENCIES],
   'armor-categories': [
     { modelName: 'SystemListItem', path: 'armorCategory', usedBy: 'armor proficiencies' },
     { modelName: 'Equipment', path: 'armor.category', usedBy: 'armor' }
   ],
-  'armor-proficiencies': PROFICIENCY_GRANTS,
+  'armor-proficiencies': [...PROFICIENCY_GRANTS, FEAT_PREREQUISITE_PROFICIENCIES],
   'tool-groups': [
     { modelName: 'SystemListItem', path: 'group', usedBy: 'tool proficiencies' },
-    { modelName: 'Race', path: 'traits.proficiencies.group', usedBy: 'race traits' },
-    { modelName: 'Role', path: 'proficiencies.group', usedBy: 'roles' },
-    { modelName: 'Role', path: 'multiclass.proficiencies.group', usedBy: 'roles (multiclassing)' },
-    { modelName: 'Subrole', path: 'proficiencies.group', usedBy: 'subroles' },
-    { modelName: 'Feature', path: 'proficiencies.group', usedBy: 'features' }
+    ...PROFICIENCY_GRANT_GROUPS
   ],
   'tool-proficiencies': [
     ...PROFICIENCY_GRANTS,
+    FEAT_PREREQUISITE_PROFICIENCIES,
     { modelName: 'Equipment', path: 'tool.proficiency', usedBy: 'tools' }
   ],
-  'gear-categories': [{ modelName: 'Equipment', path: 'gear.category', usedBy: 'gear' }]
+  'gear-categories': [{ modelName: 'Equipment', path: 'gear.category', usedBy: 'gear' }],
+  'feat-categories': [
+    { modelName: 'Feat', path: 'category', usedBy: 'feats' },
+    { modelName: 'Feature', path: 'featGrants.categories', usedBy: 'features (feat grants)' },
+    { modelName: 'Race', path: 'traits.featGrants.categories', usedBy: 'race traits (feat grants)' },
+    { modelName: 'Background', path: 'featGrants.categories', usedBy: 'backgrounds (feat grants)' }
+  ],
+  'language-categories': [{ modelName: 'Language', path: 'category', usedBy: 'languages' }, ...PROFICIENCY_GRANT_GROUPS]
 };
+
+/**
+ * Every field that stores a Language id. Saving a system's languages, or
+ * deleting one, refuses while something here still uses it.
+ */
+export const LANGUAGE_REFERENCES: ItemReference[] = [...PROFICIENCY_GRANTS, SYSTEM_STARTING_LANGUAGES];
+
+/**
+ * Every field that stores a Feat id. Deleting a feat refuses while another
+ * still points at it.
+ */
+export const FEAT_REFERENCES: ItemReference[] = [
+  { modelName: 'Feat', path: 'prerequisites.feats', usedBy: 'feats (prerequisites)' },
+  { modelName: 'Feature', path: 'featGrants.feats', usedBy: 'features (feat grants)' },
+  { modelName: 'Race', path: 'traits.featGrants.feats', usedBy: 'race traits (feat grants)' },
+  { modelName: 'Background', path: 'featGrants.feats', usedBy: 'backgrounds (feat grants)' }
+];
 
 /**
  * Every field that stores an Equipment id. Deleting an item refuses while
@@ -102,7 +159,8 @@ export const EQUIPMENT_REFERENCES: ItemReference[] = [
   { modelName: 'Equipment', path: 'weapon.properties.ammunition', usedBy: 'weapons (ammunition)' },
   { modelName: 'Equipment', path: 'tool.craft', usedBy: 'tools (craft)' },
   { modelName: 'Equipment', path: 'pack.contents.item', usedBy: 'packs' },
-  { modelName: 'Role', path: 'startingEquipment.options.items.item', usedBy: 'roles (starting equipment)' }
+  { modelName: 'Role', path: 'startingEquipment.options.items.item', usedBy: 'roles (starting equipment)' },
+  { modelName: 'Background', path: 'startingEquipment.options.items.item', usedBy: 'backgrounds (starting equipment)' }
 ];
 
 /**
@@ -124,11 +182,15 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Feature', path: 'uses.shortRestRegain.ability', usedBy: 'features (short rest regain)' },
   { modelName: 'Feature', path: 'choices.count.ability', usedBy: 'features (choice counts)' },
   { modelName: 'Feature', path: 'weaponMastery.count.ability', usedBy: 'features (weapon mastery)' },
+  { modelName: 'Feature', path: 'featGrants.count.ability', usedBy: 'features (feat grants)' },
+  { modelName: 'Race', path: 'traits.featGrants.count.ability', usedBy: 'race traits (feat grants)' },
+  { modelName: 'Background', path: 'featGrants.count.ability', usedBy: 'backgrounds (feat grants)' },
   { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
+  { modelName: 'Feat', path: 'abilityScoreIncrease.abilities', usedBy: 'feats (ability score increases)' },
+  { modelName: 'Feat', path: 'prerequisites.abilityScores.abilities', usedBy: 'feats (prerequisites)' },
+  { modelName: 'Background', path: 'abilityScoreIncrease.abilities', usedBy: 'backgrounds (ability score increases)' },
   { modelName: 'Equipment', path: 'tool.ability', usedBy: 'tools' },
-  { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
-  // Retired from races but kept for future Backgrounds (not shown in the UI)
-  { modelName: 'Race', path: 'abilityScoreBonuses.ability', usedBy: 'races (stored ability score bonuses)' }
+  { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' }
 ];
 
 /**

@@ -1,5 +1,6 @@
 import mongoose, { Schema, Types } from 'mongoose';
 import { ProficiencyGrant, RaceFields, RaceLineageLevel, RaceSenseLink, RaceTraitLink, TraitUsesAmount } from '@mod20/types';
+import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { findMovementProblem } from '../utils/raceMovement';
 
@@ -137,6 +138,8 @@ const raceTraitSchema = new Schema(
 );
 // Proficiencies the trait grants on this race (Skillful: one skill of your choice)
 addProficiencyGrants(raceTraitSchema, 'proficiencies');
+// Feats the trait grants on this race (Human: Versatile), checked by parseFeatGrants
+raceTraitSchema.add({ featGrants: { type: [featGrantSchema], default: [] } });
 
 // A titled lore section (RaceLoreSectionType in @mod20/types). Keeps its _id,
 // sent as `id`, so a section stays the same section across edits.
@@ -206,7 +209,11 @@ interface RaceDocument extends RaceFields {
   creatureType: Types.ObjectId; // SystemListItem of kind 'creature-types'
   size: { options: Types.ObjectId[]; description?: string }; // SystemListItems of kind 'sizes'
   traits: Array<
-    RaceTraitLink & { trait: Types.ObjectId; proficiencies: ProficiencyGrant<Types.ObjectId>[] }
+    RaceTraitLink & {
+      trait: Types.ObjectId;
+      proficiencies: ProficiencyGrant<Types.ObjectId>[];
+      featGrants: Array<{ type: 'fixed' | 'choice'; feats?: Types.ObjectId[]; categories?: Types.ObjectId[] }>;
+    }
   >;
   senses: Array<RaceSenseLink & { sense: Types.ObjectId }>; // SystemListItems of kind 'sense-types'
   // SystemListItems of kind 'movement-types'
@@ -232,8 +239,6 @@ interface RaceDocument extends RaceFields {
     description?: string;
     options: Array<{ _id: Types.ObjectId; name: string; description?: string; levels: RaceLineageLevel[] }>;
   }>;
-  // Retired from races; kept (hidden) until it moves to a Background entity
-  abilityScoreBonuses: Array<{ ability: Types.ObjectId; bonus: number }>;
   // Subraces (one level deep; checked by the race controller)
   parentRace: Types.ObjectId | null;
   hiddenParentTraits: Types.ObjectId[]; // Ids of the parent's traits this subrace doesn't show
@@ -374,25 +379,6 @@ const raceSchema = new Schema<RaceDocument>(
       type: String,
       trim: true
     },
-    // Retired from races (2014 rules): ability score increases belong to a
-    // future Background. Kept in the database but excluded from responses.
-    abilityScoreBonuses: {
-      type: [
-        {
-          ability: {
-            type: Schema.Types.ObjectId,
-            ref: 'Ability',
-            required: true
-          },
-          bonus: {
-            type: Number,
-            required: true,
-            default: 0
-          }
-        }
-      ],
-      select: false
-    },
     parentRace: {
       type: Schema.Types.ObjectId,
       ref: 'Race',
@@ -472,6 +458,7 @@ raceSchema.pre(/^find/, function(this: any, next: () => void) {
     select: 'name description',
     options: { skipPopulation: true }
   })
+    .populate(featGrantPopulates('traits.featGrants'))
     .populate({ path: 'parentRace', select: 'name slug', options: summaryOptions })
     // parentRace is selected so the virtual can match subraces to this race
     .populate({ path: 'subraces', select: 'name slug parentRace', options: summaryOptions });

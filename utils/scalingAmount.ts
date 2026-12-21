@@ -62,6 +62,8 @@ export const parseScalingAmount = async (
     }
 
     case 'column':
+      // Owners without class table columns (feats) can't count one
+      if (!columnIds.length) throw new AppError(`${label}: there are no class table columns to count`, 400);
       if (typeof column !== 'string' || !columnIds.includes(column)) {
         throw new AppError(`${label}: column must be one of the role's columns`, 400);
       }

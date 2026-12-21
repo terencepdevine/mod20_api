@@ -1,6 +1,8 @@
 import { Types } from 'mongoose';
 
 const Feature = require('../models/featureModel');
+const Feat = require('../models/featModel');
+const Background = require('../models/backgroundModel');
 const Race = require('../models/raceModel');
 const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
@@ -36,10 +38,25 @@ const ROLE_FEATURES: LevelUsage = {
 };
 
 /**
- * Names the owners of role and subrole features for messages: "Fighter" for
- * a role, "Fighter: Champion" for a subrole
+ * Names the owners of role, subrole, feat and background features for
+ * messages: "Fighter" for a role, "Fighter: Champion" for a subrole, "Feat:
+ * Grappler" for a feat, "Background: Sage" for a background
  */
 const featureOwnerNames = async (features: Array<{ entity: Types.ObjectId; entityType: string }>) => {
+  const featName = nameById(
+    await Feat.find(
+      { _id: { $in: features.filter((f) => f.entityType === 'Feat').map((f) => f.entity) } },
+      'name',
+      { skipPopulation: true }
+    ).lean()
+  );
+  const backgroundName = nameById(
+    await Background.find(
+      { _id: { $in: features.filter((f) => f.entityType === 'Background').map((f) => f.entity) } },
+      'name',
+      { skipPopulation: true }
+    ).lean()
+  );
   const subroles: Array<{ _id: Types.ObjectId; name: string; role: Types.ObjectId }> = await Subrole.find(
     { _id: { $in: features.filter((f) => f.entityType === 'Subrole').map((f) => f.entity) } },
     'name role',
@@ -53,6 +70,8 @@ const featureOwnerNames = async (features: Array<{ entity: Types.ObjectId; entit
 
   return (feature: { entity: Types.ObjectId; entityType: string }) => {
     if (feature.entityType === 'Role') return roleName(feature.entity);
+    if (feature.entityType === 'Feat') return `Feat: ${featName(feature.entity)}`;
+    if (feature.entityType === 'Background') return `Background: ${backgroundName(feature.entity)}`;
     const subrole = subroles.find((entry) => entry._id.equals(feature.entity));
     return subrole ? `${roleName(subrole.role)}: ${subrole.name}` : 'Unknown';
   };
@@ -130,7 +149,7 @@ const ROLE_SUBROLE_LEVELS: LevelUsage = {
   }
 };
 
-// Choice options of role and subrole features
+// Choice options of role, subrole, feat and background features
 const FEATURE_CHOICE_OPTIONS: LevelUsage = {
   label: 'Feature choice options',
   findAbove: async (systemId, maxLevel) => {
@@ -142,7 +161,7 @@ const FEATURE_CHOICE_OPTIONS: LevelUsage = {
     }> = await Feature.find(
       {
         system: systemId,
-        entityType: { $in: ['Role', 'Subrole'] },
+        entityType: { $in: ['Role', 'Subrole', 'Feat', 'Background'] },
         'choices.options.minLevel': { $gt: maxLevel }
       },
       'name entity entityType choices.name choices.options.name choices.options.minLevel',
@@ -163,6 +182,21 @@ const FEATURE_CHOICE_OPTIONS: LevelUsage = {
   }
 };
 
+// Feats that need a minimum level ("Level 4+")
+const FEAT_PREREQUISITE_LEVELS: LevelUsage = {
+  label: 'Feat prerequisites',
+  findAbove: async (systemId, maxLevel) => {
+    const feats: Array<{ name: string; prerequisites: { minLevel: number } }> = await Feat.find(
+      { system: systemId, 'prerequisites.minLevel': { $gt: maxLevel } },
+      'name prerequisites.minLevel',
+      { skipPopulation: true }
+    )
+      .sort({ name: 1 })
+      .lean();
+    return feats.map((feat) => `${feat.name} (level ${feat.prerequisites.minLevel})`);
+  }
+};
+
 /**
  * Everything gained at a level. Add new level-gated data here (class table
  * columns, subrole levels, ...) so lowering a max level checks it too.
@@ -172,6 +206,7 @@ const LEVEL_USAGES: LevelUsage[] = [
   ROLE_FEATURES,
   SUBROLE_FEATURES,
   FEATURE_CHOICE_OPTIONS,
+  FEAT_PREREQUISITE_LEVELS,
   RACE_TRAITS,
   RACE_LINEAGE_OPTIONS
 ];

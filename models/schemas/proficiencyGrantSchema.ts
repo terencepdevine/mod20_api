@@ -1,16 +1,19 @@
 import { Schema } from 'mongoose';
 import { ProficiencyCategory } from '@mod20/types';
 
-// Where each category's options live: the system's skills, or its lists
-const OPTION_MODELS: Record<ProficiencyCategory, 'Skill' | 'SystemListItem'> = {
+// Where each category's options live: the system's skills or languages, or
+// its lists
+const OPTION_MODELS: Record<ProficiencyCategory, 'Skill' | 'Language' | 'SystemListItem'> = {
   skill: 'Skill',
   weapon: 'SystemListItem',
   armor: 'SystemListItem',
-  tool: 'SystemListItem'
+  tool: 'SystemListItem',
+  language: 'Language'
 };
 
 // A grant (ProficiencyGrant in @mod20/types). Options populate from the model
-// for the grant's category; the group is a tool-groups list item. Full
+// for the grant's category; the group is a tool-groups or language-categories
+// list item. Full
 // validation (options and group from the owner's system, count rules,
 // expertise categories) is done by parseProficiencyGrants before saving.
 const proficiencyGrantSchema = new Schema(
@@ -31,7 +34,8 @@ const proficiencyGrantSchema = new Schema(
       ],
       default: []
     },
-    // Tool choices only: a tool-groups list item offered instead of options
+    // Tool and language choices only, instead of options: a tool-groups or
+    // language-categories list item
     group: { type: Schema.Types.ObjectId, ref: 'SystemListItem' },
     // Skill and tool grants only; stored only as true
     expertise: { type: Boolean }
