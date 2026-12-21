@@ -1,6 +1,7 @@
 import { ClientSession, Types } from 'mongoose';
-import { SystemMulticlassing, SystemUnits } from '@mod20/types';
+import { ProficiencyGrantInput, SystemMulticlassing, SystemUnits } from '@mod20/types';
 import { defaultCurrencies, parseCurrencies, parseUnits, StoredCurrency } from './currencyUnits';
+import { parseStartingLanguages } from './proficiencyGrants';
 import { parseDistance } from './roleColumns';
 
 const Ability = require('../models/abilityModel');
@@ -135,6 +136,8 @@ export interface GameplaySettings {
   maxLevel: number;
   proficiencyBonus: number[];
   hitPointAbility?: Types.ObjectId | null;
+  // Only when sent (and the system exists); otherwise the stored ones stay
+  startingLanguages?: ProficiencyGrantInput[];
   multiclassing: SystemMulticlassing;
   currencies: StoredCurrency[];
   displayCurrency: Types.ObjectId;
@@ -195,6 +198,9 @@ const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> =
  * - currencies: SystemCurrencyInput[], replacing the stored ones, with one
  *   marked display (see parseCurrencies)
  * - units: { distance, weight }, merged over the stored ones (see parseUnits)
+ * - startingLanguages: ProficiencyGrantInput[] of language grants only,
+ *   replacing the stored ones. Only read when `systemId` is given (a new
+ *   system gets the 2024 default from seedLanguages).
  */
 export const parseGameplaySettings = async (
   raw: unknown,
@@ -263,6 +269,10 @@ export const parseGameplaySettings = async (
     } else {
       throw new AppError('hitPointAbility must be an ability id from this system, or null', 400);
     }
+  }
+
+  if (systemId && input.startingLanguages !== undefined) {
+    settings.startingLanguages = await parseStartingLanguages(input.startingLanguages, systemId);
   }
 
   return settings;

@@ -398,6 +398,38 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     },
     { name: 'Container' },
     { name: 'Equipment Pack' }
+  ],
+  // When a character can take a feat of each category (2024)
+  'feat-categories': [
+    {
+      name: 'Origin',
+      description: "<p>Origin feats are gained from a character's background at level 1.</p>"
+    },
+    {
+      name: 'General',
+      description:
+        '<p>General feats can be taken from level 4, in place of an Ability Score Improvement.</p>'
+    },
+    {
+      name: 'Fighting Style',
+      description: '<p>Fighting Style feats can be taken by characters with the Fighting Style feature.</p>'
+    },
+    {
+      name: 'Epic Boon',
+      description: '<p>Epic Boon feats can be taken from level 19, in place of an Ability Score Improvement.</p>'
+    }
+  ],
+  // How common a language is (2024). Language choices can offer a category:
+  // "Choose 2 Standard languages". Seeded before the system's languages.
+  'language-categories': [
+    {
+      name: 'Standard',
+      description: '<p>Standard languages are widely spoken. A character can learn them at creation.</p>'
+    },
+    {
+      name: 'Rare',
+      description: '<p>Rare languages are secret, ancient or spoken by otherworldly beings.</p>'
+    }
   ]
 };
 

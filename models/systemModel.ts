@@ -20,6 +20,7 @@ import {
   MAX_CURRENCIES,
   UNIT_NAME_MAX_LENGTH
 } from '../utils/currencyUnits';
+import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 const setSlug = require('../utils/setSlug');
 const AppError = require('../utils/appError');
 
@@ -139,6 +140,10 @@ const systemGameplaySchema = new Schema({
   }]
 }, { _id: false });
 
+// The languages every character knows: language grants only, checked by
+// parseStartingLanguages. A new system gets the 2024 default (seedLanguages).
+addProficiencyGrants(systemGameplaySchema, 'startingLanguages');
+
 // On save; updates are fitted to maxLevel by parseGameplaySettings
 systemGameplaySchema.pre('validate', function (this: { maxLevel: number; proficiencyBonus: number[] }) {
   if (this.proficiencyBonus.length !== this.maxLevel) {
@@ -182,7 +187,9 @@ const systemSchema = new Schema<SystemDocument>(
           race: { type: entityLabelSchema },
           role: { type: entityLabelSchema },
           subrole: { type: entityLabelSchema },
-          equipment: { type: entityLabelSchema }
+          equipment: { type: entityLabelSchema },
+          feat: { type: entityLabelSchema },
+          background: { type: entityLabelSchema }
         },
         { _id: false }
       )
@@ -263,8 +270,11 @@ systemSchema.pre(/^find/, function(this: any, next: () => void) {
     select: 'name description abbr system order'
   }).populate({
     path: 'gameplay.languages',
-    select: 'name description order',
+    select: 'name description order category',
     options: { sort: { order: 1 } }
+  }).populate({
+    path: 'gameplay.startingLanguages.options gameplay.startingLanguages.group',
+    select: 'name description'
   });
   next();
 });

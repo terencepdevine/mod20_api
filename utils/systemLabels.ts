@@ -5,7 +5,7 @@ const AppError = require('./appError');
 const LABEL_MAX_LENGTH = 30;
 
 // Entities a system can rename
-const LABELLED_ENTITIES = ['race', 'role', 'subrole', 'equipment'] as const;
+const LABELLED_ENTITIES = ['race', 'role', 'subrole', 'equipment', 'feat', 'background'] as const;
 
 type LabelledEntity = (typeof LABELLED_ENTITIES)[number];
 
@@ -13,7 +13,10 @@ const LABEL_DEFAULTS: Record<LabelledEntity, Required<SystemEntityLabel>> = {
   race: { singular: 'Race', plural: 'Races' },
   role: { singular: 'Role', plural: 'Roles' },
   subrole: { singular: 'Subrole', plural: 'Subroles' },
-  equipment: { singular: 'Equipment', plural: 'Equipment' }
+  equipment: { singular: 'Equipment', plural: 'Equipment' },
+  feat: { singular: 'Feat', plural: 'Feats' },
+  // A sci-fi system might say "Origin"
+  background: { singular: 'Background', plural: 'Backgrounds' }
 };
 
 /**

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import mongoose, { Types } from 'mongoose';
+import mongoose, { ClientSession, Types } from 'mongoose';
+import { ProficiencyGrantInput } from '@mod20/types';
 
 // Models
 const System = require('../models/systemModel');
@@ -15,10 +16,16 @@ const Trait = require('../models/traitModel');
 const SystemListItem = require('../models/systemListItemModel');
 const Track = require('../models/trackModel');
 const Equipment = require('../models/equipmentModel');
+const Feat = require('../models/featModel');
+const Background = require('../models/backgroundModel');
 
 // Utils
 import { seedSystemLists } from '../utils/seedSystemLists';
 import { seedAbilitiesAndSkills } from '../utils/seedAbilitiesAndSkills';
+import { seedLanguages } from '../utils/seedLanguages';
+import { parseSystemLanguages } from '../utils/languageInput';
+import { replaceSystemCollection } from '../utils/replaceSystemCollection';
+import { LANGUAGE_REFERENCES } from '../utils/systemListRefs';
 import { deleteSystemMedia } from '../utils/mediaFiles';
 import { getPluralLabel, parseSystemLabels } from '../utils/systemLabels';
 import { fitRoleColumns, parseGameplaySettings, renameDistanceUnit } from '../utils/systemGameplay';
@@ -32,27 +39,42 @@ const factory = require('./handlerFactory');
 // =============================================================================
 
 /**
- * Creates languages for a system and returns their IDs
+ * Validates a system update's languages and starting languages, and returns
+ * what the update's transaction saves. A language left out of the list is
+ * removed unless something uses it. When the update also sends starting
+ * languages, those replace the stored ones, so a removed language is checked
+ * against the new ones instead.
  */
-const createSystemLanguages = async (languages: any[], systemId: string): Promise<string[]> => {
-  if (!languages || !Array.isArray(languages)) return [];
-
-  const languageIds = [];
-
-  for (let i = 0; i < languages.length; i++) {
-    const languageData = languages[i];
-    if (languageData.name && languageData.name.trim()) {
-      const language = await Language.create({
-        name: languageData.name.trim(),
-        description: languageData.description || '',
-        system: systemId,
-        order: languageData.order !== undefined ? languageData.order : i
-      });
-      languageIds.push(language._id);
+const prepareLanguages = async (
+  raw: unknown,
+  systemId: Types.ObjectId,
+  startingLanguages: ProficiencyGrantInput[] | undefined
+) => {
+  const items = await parseSystemLanguages(raw, systemId);
+  if (startingLanguages) {
+    const kept = new Set(items.map((item) => item.id).filter(Boolean));
+    const used = startingLanguages.flatMap((grant) => grant.options).filter((id) => !kept.has(id));
+    if (used.length) {
+      const names = (await Language.find({ _id: { $in: used } }, 'name')).map(
+        (language: { name: string }) => `"${language.name}"`
+      );
+      throw new AppError(`Can't remove languages that are in use. ${names.join(', ')} in the starting languages.`, 400);
     }
   }
+  const references = startingLanguages
+    ? LANGUAGE_REFERENCES.filter((reference) => reference.modelName !== 'System')
+    : LANGUAGE_REFERENCES;
 
-  return languageIds;
+  return (session: ClientSession): Promise<Types.ObjectId[]> =>
+    replaceSystemCollection({
+      model: Language,
+      systemId,
+      items,
+      references,
+      systemField: 'gameplay.languages',
+      optionalFields: (item) => ({ category: item.category }),
+      session
+    });
 };
 
 
@@ -73,6 +95,9 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
     SystemListItem.deleteMany({ system: systemId }),
     Track.deleteMany({ system: systemId }),
     Equipment.deleteMany({ system: systemId }),
+    // Feat and background features go with the system's features above
+    Feat.deleteMany({ system: systemId }),
+    Background.deleteMany({ system: systemId }),
     // Image and Pdf records plus their files on disk
     deleteSystemMedia(systemId),
     characterId ? SystemCharacter.deleteOne({ _id: characterId }) : Promise.resolve()
@@ -100,7 +125,6 @@ exports.getSystem = catchAsync(async (req: Request, res: Response, next: NextFun
 
 exports.createSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { gameplay, ...systemData } = req.body;
-  const languages = gameplay?.languages;
 
   // Display names: only labels that are set are stored
   if (systemData.labels !== undefined) {
@@ -124,11 +148,13 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
     ...gameplay,
     ...gameplaySettings,
     hitPointAbility: null, // seeded with the abilities
-    // Abilities and skills are seeded below and edited through their own
-    // endpoints; languages are created below
+    // Abilities, skills, languages and starting languages are seeded below.
+    // Abilities and skills are edited through their own endpoints,
+    // languages through a system update.
     abilities: [],
     skills: [],
-    languages: []
+    languages: [],
+    startingLanguages: []
   };
 
   // Create the system first
@@ -140,21 +166,11 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   // Seed the 5e abilities and skills (edited at /systems/:slug/abilities and /skills)
   await seedAbilitiesAndSkills(system._id);
 
-  // Handle languages creation if provided
-  if (languages && Array.isArray(languages)) {
-    const languageIds = await createSystemLanguages(languages, system._id);
-    if (languageIds.length > 0) {
-      if (!system.gameplay) system.gameplay = {};
-      system.gameplay.languages = languageIds;
-    }
-  }
+  // Seed the 2024 languages in their categories (after the lists) and the
+  // starting languages
+  await seedLanguages(system._id);
 
-  // Save if we added languages
-  if (languages && languages.length > 0) {
-    await system.save();
-  }
-
-  // Read it back: seeding wrote abilities and skills straight to the database,
+  // Read it back: seeding wrote abilities, skills and languages straight to the database,
   // and the find hook populates everything the response needs
   const created = await System.findById(system._id);
 
@@ -166,7 +182,6 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
 
 exports.updateSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { gameplay, introduction, guide, ...systemUpdates } = req.body;
-  const languages = gameplay?.languages;
 
   // Find the existing system, unpopulated: its gameplay id lists are kept as
   // they are (abilities and skills are saved through their own endpoints)
@@ -215,49 +230,11 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
     };
   }
 
-  // Handle languages update if provided
-  if (languages && Array.isArray(languages)) {
-    const languageIds = [];
-
-    // Get current languages for comparison
-    const currentLanguages = await Language.find({ system: existingSystem._id });
-    const currentLanguageIds = currentLanguages.map((language: any) => language._id.toString());
-
-    // Process each language in the submitted list
-    for (let i = 0; i < languages.length; i++) {
-      const languageData = languages[i];
-      if (languageData.id && currentLanguageIds.includes(languageData.id.toString())) {
-        // Update existing language
-        await Language.findByIdAndUpdate(languageData.id, {
-          name: languageData.name?.trim(),
-          description: languageData.description || '',
-          order: languageData.order !== undefined ? languageData.order : i
-        });
-        languageIds.push(languageData.id);
-      } else if (languageData.name && languageData.name.trim()) {
-        // Create new language
-        const newLanguage = await Language.create({
-          name: languageData.name.trim(),
-          description: languageData.description || '',
-          system: existingSystem._id,
-          order: languageData.order !== undefined ? languageData.order : i
-        });
-        languageIds.push(newLanguage._id);
-      }
-    }
-
-    // Find languages that were removed
-    const newLanguageIds = languageIds.map((id: any) => id.toString());
-    const languagesToDelete = currentLanguageIds.filter((id: string) => !newLanguageIds.includes(id));
-
-    if (languagesToDelete.length > 0) {
-      // Delete the removed languages (races hold languages as lore text, not references)
-      await Language.deleteMany({ _id: { $in: languagesToDelete } });
-    }
-
-    // Update the system's gameplay.languages array
-    systemUpdates.gameplay.languages = languageIds;
-  }
+  // The whole language list, when sent: saved in the transaction below
+  const saveLanguages =
+    gameplay?.languages !== undefined
+      ? await prepareLanguages(gameplay.languages, existingSystem._id, gameplaySettings.startingLanguages)
+      : null;
 
   // Display names replace the stored ones; none set removes them
   if (systemUpdates.labels !== undefined) {
@@ -283,6 +260,7 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
+      if (saveLanguages) systemUpdates.gameplay.languages = await saveLanguages(session);
       system = await System.findOneAndUpdate(
         { slug: req.params.systemSlug },
         systemUpdates,
@@ -370,6 +348,15 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     .sort({ name: 1 })
     .lean();
 
+  // Backgrounds, by name
+  const backgrounds: Array<{ name: string; slug: string }> = await Background.find(
+    { system: system._id },
+    'name slug',
+    { skipPopulation: true }
+  )
+    .sort({ name: 1 })
+    .lean();
+
   const navigation = [
     {
       name: 'Introduction',
@@ -396,13 +383,18 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
       children: racesWithVariants
     },
     {
-      name: 'Backgrounds',
+      name: getPluralLabel(system.labels, 'background'),
       slug: 'backgrounds',
-      children: []
+      children: backgrounds.map((background) => ({ name: background.name, slug: background.slug }))
     },
     {
       name: getPluralLabel(system.labels, 'equipment'),
       slug: 'equipment',
+      children: []
+    },
+    {
+      name: getPluralLabel(system.labels, 'feat'),
+      slug: 'feats',
       children: []
     }
   ];

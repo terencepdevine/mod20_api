@@ -8,6 +8,7 @@ interface LanguageDocument extends Document {
   description?: string;
   system: mongoose.Types.ObjectId;
   order?: number;
+  category?: mongoose.Types.ObjectId;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -37,6 +38,12 @@ const languageSchema = new Schema<LanguageDocument>({
     type: Number,
     default: 0
   },
+  // A language-categories list item of the system (Standard, Rare), checked
+  // by parseLanguageCategory before saving
+  category: {
+    type: Schema.Types.ObjectId,
+    ref: 'SystemListItem'
+  },
   createdAt: {
     type: Date,
     default: Date.now
@@ -58,6 +65,8 @@ languageSchema.index({ name: 1, system: 1 });
 // Add slug generation middleware
 languageSchema.pre('validate', setSlug);
 languageSchema.pre('findOneAndUpdate', setSlug);
+// Renames in a whole-list save (replaceSystemCollection)
+languageSchema.pre('updateOne', setSlug);
 
 const Language: Model<LanguageDocument> = mongoose.model<LanguageDocument>('Language', languageSchema);
 

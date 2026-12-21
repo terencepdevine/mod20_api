@@ -31,6 +31,7 @@ interface FeatureUsingColumns {
   uses?: { amount: Amount; shortRestRegain?: Amount };
   choices?: Array<{ name: string; count: Amount }>;
   weaponMastery?: { count: Amount };
+  featGrants?: Array<{ count?: Amount }>;
 }
 
 /**
@@ -111,11 +112,32 @@ const FEATURE_WEAPON_MASTERY_COUNTS: ColumnReference = {
   }
 };
 
+// Feat grant counts that are a column, on role and subrole features
+const FEATURE_FEAT_GRANT_COUNTS: ColumnReference = {
+  usedBy: 'feat grant counts',
+  find: async (roleId, columnIds) => {
+    const features = await findRoleFeatures(roleId, { 'featGrants.count.column': { $in: columnIds } }, 'featGrants');
+
+    return features.flatMap((feature) => [
+      ...new Set(
+        (feature.featGrants ?? [])
+          .filter((grant) => grant.count?.type === 'column' && grant.count.column)
+          .map((grant) => grant.count!.column!.toString())
+      )
+    ].map((column) => ({ column, name: feature.label })));
+  }
+};
+
 /**
  * Every field that can store a role column id. Removing a column that one of
  * these still uses is refused.
  */
-export const COLUMN_REFERENCES: ColumnReference[] = [FEATURE_USES, FEATURE_CHOICE_COUNTS, FEATURE_WEAPON_MASTERY_COUNTS];
+export const COLUMN_REFERENCES: ColumnReference[] = [
+  FEATURE_USES,
+  FEATURE_CHOICE_COUNTS,
+  FEATURE_WEAPON_MASTERY_COUNTS,
+  FEATURE_FEAT_GRANT_COUNTS
+];
 
 /**
  * The uses of the given columns of a role, one per column and kind of user

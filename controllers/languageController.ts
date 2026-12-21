@@ -1,5 +1,7 @@
 import { Types } from 'mongoose';
 import { systemScopedHandlers } from './systemScopedFactory';
+import { parseLanguageCategory } from '../utils/languageInput';
+import { LANGUAGE_REFERENCES } from '../utils/systemListRefs';
 
 const Language = require('../models/languageModel');
 const System = require('../models/systemModel');
@@ -7,7 +9,15 @@ const System = require('../models/systemModel');
 // Mounted at /systems/:systemSlug/languages
 const handlers = systemScopedHandlers<{ system: Types.ObjectId }>(Language, {
   name: 'language',
-  fields: ['name', 'description', 'order'],
+  fields: ['name', 'description', 'order', 'category'],
+  // The category is one of the system's language categories; empty removes it
+  parseFields: async ({ category, ...fields }, systemId) => {
+    if (category === undefined) return fields;
+    const id = await parseLanguageCategory(category, systemId, 'Language');
+    return id ? { ...fields, category: id } : { ...fields, $unset: { category: '' } };
+  },
+  // A language granted by anything, or in the starting languages, stays
+  references: LANGUAGE_REFERENCES,
   // The system lists its languages in gameplay.languages
   onDelete: async (language) => {
     await System.updateOne(

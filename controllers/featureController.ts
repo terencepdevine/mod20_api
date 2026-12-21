@@ -12,43 +12,93 @@ import {
 const Feature = require('../models/featureModel');
 const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
+const Feat = require('../models/featModel');
+const Background = require('../models/backgroundModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 
-// Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId]
-// and /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
+// Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId],
+// /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
+// /api/v1/systems/:systemSlug/feats/:featSlug/features[/:featureId] and
+// /api/v1/systems/:systemSlug/backgrounds/:backgroundSlug/features[/:featureId]
 
 /**
- * What a feature belongs to: a role, or one of its subroles
+ * What a feature belongs to: a role, one of its subroles, a feat or a
+ * background
  */
 interface FeatureOwner {
   _id: Types.ObjectId;
-  entityType: Extract<FeatureEntityType, 'Role' | 'Subrole'>;
-  label: string; // For messages: 'role' or 'subrole'
+  entityType: Extract<FeatureEntityType, 'Role' | 'Subrole' | 'Feat' | 'Background'>;
+  label: string; // For messages: 'role', 'subrole', 'feat' or 'background'
+  // Whether its features are gained at a level (roles and subroles; feat
+  // and background features have no level)
+  levelled: boolean;
   minLevel: number; // 1 for a role, the role's subrole level for a subrole
+  // Class table columns column amounts can count: the role's (also for its
+  // subroles); a feat or background has none
+  columnIds: string[];
 }
 
 /**
- * Resolves the system, the role and the feature owner from the URL: the
- * subrole when :subroleSlug is present, otherwise the role. Role slugs are
- * unique within a system and subrole slugs within a role, so each is looked
- * up inside its parent. 404 when any of them is missing.
+ * Resolves the system and the feature owner from the URL: the feat when
+ * :featSlug is present, the background when :backgroundSlug is, else the
+ * subrole when :subroleSlug is, otherwise the role. Slugs are unique within
+ * their parent (system or role), so each is looked up inside it. 404 when
+ * any of them is missing.
  */
 const findOwner = async (req: Request) => {
-  const { systemSlug, sectionSlug, subroleSlug } = req.params;
+  const { systemSlug, sectionSlug, subroleSlug, featSlug, backgroundSlug } = req.params;
 
   const system = await System.findOne({ slug: systemSlug }, null, { skipPopulation: true });
   if (!system) throw new AppError('No system found with that slug', 404);
+
+  if (backgroundSlug !== undefined) {
+    const background = await Background.findOne({ slug: backgroundSlug, system: system._id }, '_id', {
+      skipPopulation: true
+    });
+    if (!background) throw new AppError('No background found with that slug in this system', 404);
+    const owner: FeatureOwner = {
+      _id: background._id,
+      entityType: 'Background',
+      label: 'background',
+      levelled: false,
+      minLevel: 1,
+      columnIds: []
+    };
+    return { system, owner };
+  }
+
+  if (featSlug !== undefined) {
+    const feat = await Feat.findOne({ slug: featSlug, system: system._id }, '_id', { skipPopulation: true });
+    if (!feat) throw new AppError('No feat found with that slug in this system', 404);
+    const owner: FeatureOwner = {
+      _id: feat._id,
+      entityType: 'Feat',
+      label: 'feat',
+      levelled: false,
+      minLevel: 1,
+      columnIds: []
+    };
+    return { system, owner };
+  }
 
   const role = await Role.findOne({ slug: sectionSlug, system: system._id }, 'name columns subroleLevel', {
     skipPopulation: true
   });
   if (!role) throw new AppError('No role found with that slug in this system', 404);
 
+  const columnIds = role.columns.map((column: { _id: Types.ObjectId }) => column._id.toString());
   if (subroleSlug === undefined) {
-    const owner: FeatureOwner = { _id: role._id, entityType: 'Role', label: 'role', minLevel: 1 };
-    return { system, role, owner };
+    const owner: FeatureOwner = {
+      _id: role._id,
+      entityType: 'Role',
+      label: 'role',
+      levelled: true,
+      minLevel: 1,
+      columnIds
+    };
+    return { system, owner };
   }
 
   const subrole = await Subrole.findOne({ role: role._id, slug: subroleSlug }, '_id', { skipPopulation: true });
@@ -57,9 +107,11 @@ const findOwner = async (req: Request) => {
     _id: subrole._id,
     entityType: 'Subrole',
     label: 'subrole',
-    minLevel: role.subroleLevel
+    levelled: true,
+    minLevel: role.subroleLevel,
+    columnIds
   };
-  return { system, role, owner };
+  return { system, owner };
 };
 
 const ownerFilter = (owner: FeatureOwner, featureId?: string) => ({
@@ -74,13 +126,14 @@ const notFound = (owner: FeatureOwner) => new AppError(`No feature found with th
 // subrole features both count the role's columns.
 const featureContext = (
   system: { _id: Types.ObjectId; gameplay: { maxLevel: number } },
-  role: { columns: Array<{ _id: Types.ObjectId }> },
   owner: FeatureOwner
 ): FeatureOwnerContext => ({
   systemId: system._id,
   maxLevel: system.gameplay.maxLevel,
+  levelled: owner.levelled,
+  ownerLabel: owner.label,
   minLevel: owner.minLevel,
-  columnIds: role.columns.map((column) => column._id.toString())
+  columnIds: owner.columnIds
 });
 
 interface ChoiceLevels {
@@ -199,15 +252,16 @@ exports.getFeature = catchAsync(async (req: Request, res: Response, next: NextFu
 });
 
 exports.createFeature = catchAsync(async (req: Request, res: Response) => {
-  const { system, role, owner } = await findOwner(req);
+  const { system, owner } = await findOwner(req);
 
-  const changes = await parseFeatureInput(req.body, featureContext(system, role, owner), { partial: false });
+  const changes = await parseFeatureInput(req.body, featureContext(system, owner), { partial: false });
   const featureData = changes.$set;
   await assertFeatureLevels(owner, [levelChange(NEW_FEATURE, changes)]);
 
   // A new feature goes last in its level unless the request orders it
   if (featureData.order === undefined) {
-    const last = await Feature.findOne({ ...ownerFilter(owner), level: featureData.level }, 'order', {
+    // Unlevelled features (a feat's) are ordered among themselves
+    const last = await Feature.findOne({ ...ownerFilter(owner), level: featureData.level ?? null }, 'order', {
       skipPopulation: true
     }).sort({ order: -1 });
     featureData.order = last ? (last.order ?? 0) + 1 : 0;
@@ -229,10 +283,10 @@ exports.createFeature = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.updateFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const { system, role, owner } = await findOwner(req);
+  const { system, owner } = await findOwner(req);
 
   // Ownership fields (entity, entityType, system) can never be changed
-  const changes = await parseFeatureInput(req.body, featureContext(system, role, owner), { partial: true });
+  const changes = await parseFeatureInput(req.body, featureContext(system, owner), { partial: true });
   // A new level, improves link or choices must keep every improvement above
   // the feature it improves, and choice options at or above their feature
   const { level, improves, choices } = changes.$set;
@@ -274,7 +328,8 @@ exports.deleteFeature = catchAsync(async (req: Request, res: Response, next: Nex
  * PATCH .../features/order
  * Body: [{ id, level, order }] (FeatureOrderInput). Moves and reorders
  * features of this role or subrole in one transaction, e.g. after a drag
- * within a level. Features left out keep their level and order.
+ * within a level. A feat's features have no level: [{ id, order }].
+ * Features left out keep their level and order.
  */
 exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
   const { system, owner } = await findOwner(req);
@@ -289,6 +344,10 @@ exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
     if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
       throw new AppError(`${label} has an invalid id`, 400);
     }
+    if (!owner.levelled) {
+      if (level !== undefined && level !== null) throw new AppError(`A ${owner.label}'s features have no level`, 400);
+      return { id, order: parseOrder(order, `${label}: order`) };
+    }
     return {
       id,
       level: parseLevel(level, maxLevel, `${label}: level`, owner.minLevel),
@@ -301,15 +360,15 @@ exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
   const owned = await Feature.countDocuments({ ...ownerFilter(owner), _id: { $in: ids } });
   if (owned !== ids.length) throw new AppError(`Every feature must be one of this ${owner.label}'s features`, 400);
   // Moved features must stay above the features they improve
-  await assertFeatureLevels(owner, moves);
+  if (owner.levelled) await assertFeatureLevels(owner, moves);
 
   if (moves.length) {
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(() =>
         Feature.bulkWrite(
-          moves.map(({ id, level, order }: { id: string; level: number; order: number }) => ({
-            updateOne: { filter: { _id: id }, update: { $set: { level, order } } }
+          moves.map(({ id, level, order }: { id: string; level?: number; order: number }) => ({
+            updateOne: { filter: { _id: id }, update: { $set: { ...(level !== undefined && { level }), order } } }
           })),
           { session }
         )

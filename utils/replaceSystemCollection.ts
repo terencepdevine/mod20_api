@@ -15,14 +15,17 @@ interface ReplaceOptions<TItem extends ParsedNamedItem> {
   systemField: string;
   // Fields to store besides name, description and order
   extraFields?: (item: TItem) => Record<string, unknown>;
+  // Optional fields: stored when set, removed when undefined (a language's
+  // category)
+  optionalFields?: (item: TItem) => Record<string, unknown>;
   session: ClientSession;
 }
 
 /**
- * Replaces a system's whole collection (abilities, skills) in one transaction:
- * items with an id are updated, items without one are created, and items left
- * out are deleted unless something still uses them. The system's id list is
- * rewritten in the new order.
+ * Replaces a system's whole collection (abilities, skills, languages) in one
+ * transaction: items with an id are updated, items without one are created,
+ * and items left out are deleted unless something still uses them. The
+ * system's id list is rewritten in the new order and returned.
  */
 export const replaceSystemCollection = async <TItem extends ParsedNamedItem>({
   model,
@@ -31,8 +34,9 @@ export const replaceSystemCollection = async <TItem extends ParsedNamedItem>({
   references,
   systemField,
   extraFields = () => ({}),
+  optionalFields = () => ({}),
   session
-}: ReplaceOptions<TItem>): Promise<void> => {
+}: ReplaceOptions<TItem>): Promise<Types.ObjectId[]> => {
   const existing: Array<{ _id: Types.ObjectId; name: string }> = await model
     .find({ system: systemId }, '_id name', { skipPopulation: true })
     .session(session);
@@ -54,24 +58,26 @@ export const replaceSystemCollection = async <TItem extends ParsedNamedItem>({
   const orderedIds: Types.ObjectId[] = [];
   for (const item of items) {
     const { id, name, description, order } = item;
-    const fields = { name, order, ...extraFields(item) };
+    // A cleared description, like any optional field, is removed rather than
+    // stored empty
+    const optional = Object.entries({ description, ...optionalFields(item) });
+    const set = Object.fromEntries(optional.filter(([, value]) => value !== undefined));
+    const fields = { name, order, ...extraFields(item), ...set };
 
     if (id) {
-      // A cleared description is removed rather than stored empty
+      const unset = Object.fromEntries(optional.filter(([, value]) => value === undefined).map(([key]) => [key, '']));
       await model.updateOne(
         { _id: id },
-        description ? { $set: { ...fields, description } } : { $set: fields, $unset: { description: '' } },
+        Object.keys(unset).length ? { $set: fields, $unset: unset } : { $set: fields },
         { session, runValidators: true }
       );
       orderedIds.push(new Types.ObjectId(id));
     } else {
-      const [created] = await model.create(
-        [{ ...fields, ...(description && { description }), system: systemId }],
-        { session }
-      );
+      const [created] = await model.create([{ ...fields, system: systemId }], { session });
       orderedIds.push(created._id);
     }
   }
 
   await System.updateOne({ _id: systemId }, { $set: { [systemField]: orderedIds } }, { session });
+  return orderedIds;
 };

@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import {
+  FeatGrantInput,
   FeatureUsesInput,
   FeatureWeaponMasteryInput,
   ProficiencyGrantInput,
@@ -11,6 +12,7 @@ import { hasRichText } from './richText';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { parseScalingAmount } from './scalingAmount';
 import { assertSystemListItems } from './systemListRefs';
+import { parseFeatGrants } from './featGrants';
 
 const AppError = require('./appError');
 
@@ -67,6 +69,7 @@ export interface FeatureChanges {
     showInTable?: boolean;
     choices?: FeatureChoiceSaveData[];
     weaponMastery?: FeatureWeaponMasteryInput;
+    featGrants?: FeatGrantInput[];
   };
   $unset: { description?: ''; uses?: ''; improves?: ''; weaponMastery?: '' };
 }
@@ -74,6 +77,10 @@ export interface FeatureChanges {
 export interface FeatureOwnerContext {
   systemId: Types.ObjectId;
   maxLevel: number;
+  // Whether the owner's features are gained at a level (roles, subroles).
+  // A feat's features have no level and improve nothing.
+  levelled: boolean;
+  ownerLabel: string; // For messages: "role", "subrole", "feat"
   // The lowest level a feature can have: 1 for a role, the role's subrole
   // level for a subrole
   minLevel: number;
@@ -242,7 +249,8 @@ export const parseFeatureWeaponMastery = async (
 /**
  * Validates a feature create or update body (FeatureInput). Only the fields
  * below are read (entity, entityType and system come from the URL). A create
- * needs a name and a level. A description must be rich text; an empty editor
+ * needs a name, and a level for levelled owners (roles, subroles); feat
+ * features take no level and no improves. A description must be rich text; an empty editor
  * ("<p></p>") or null clears it, as null clears uses, improves and weaponMastery. Name
  * length is checked by the model; that improves is an earlier feature of the
  * same owner, and that choice option levels are at least the feature's, are
@@ -272,7 +280,11 @@ export const parseFeatureInput = async (
     else changes.$unset.description = '';
   }
 
-  if (input.level !== undefined || !partial) {
+  if (!context.levelled) {
+    if (input.level !== undefined && input.level !== null) {
+      throw new AppError(`A ${context.ownerLabel}'s features have no level`, 400);
+    }
+  } else if (input.level !== undefined || !partial) {
     changes.$set.level = parseLevel(input.level, context.maxLevel, 'Feature level', context.minLevel);
   }
   if (input.order !== undefined) changes.$set.order = parseOrder(input.order);
@@ -287,6 +299,9 @@ export const parseFeatureInput = async (
   if (input.improves === null || input.improves === '') {
     changes.$unset.improves = '';
   } else if (input.improves !== undefined) {
+    if (!context.levelled) {
+      throw new AppError(`A ${context.ownerLabel}'s features can't improve other features`, 400);
+    }
     if (typeof input.improves !== 'string' || !Types.ObjectId.isValid(input.improves)) {
       throw new AppError('improves must be a feature id or null', 400);
     }
@@ -298,6 +313,11 @@ export const parseFeatureInput = async (
   if (input.weaponMastery === null) changes.$unset.weaponMastery = '';
   else if (input.weaponMastery !== undefined) {
     changes.$set.weaponMastery = await parseFeatureWeaponMastery(input.weaponMastery, context);
+  }
+
+  // Feats the feature grants; column counts use the owner's columns
+  if (input.featGrants !== undefined) {
+    changes.$set.featGrants = await parseFeatGrants(input.featGrants, context.systemId, 'Feature', context.columnIds);
   }
 
   if (input.showInTable !== undefined) {

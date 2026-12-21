@@ -55,7 +55,8 @@ export const defaultCurrencies = (): CurrencySettings => {
  */
 export const CURRENCY_REFERENCES: ItemReference[] = [
   { modelName: 'Equipment', path: 'cost.currency', usedBy: 'equipment' },
-  { modelName: 'Role', path: 'startingEquipment.options.money.currency', usedBy: 'roles (starting equipment)' }
+  { modelName: 'Role', path: 'startingEquipment.options.money.currency', usedBy: 'roles (starting equipment)' },
+  { modelName: 'Background', path: 'startingEquipment.options.money.currency', usedBy: 'backgrounds (starting equipment)' }
 ];
 
 // A trimmed text of 1 to max characters, or a 400

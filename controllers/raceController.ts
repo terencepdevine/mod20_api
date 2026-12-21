@@ -12,6 +12,7 @@ import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { assertSystemListItem, assertSystemListItems, findSystemListItemId } from '../utils/systemListRefs';
 import { parseCharacterSheets, parseOrderedImages } from '../utils/mediaInput';
 import { parseProficiencyGrants } from '../utils/proficiencyGrants';
+import { parseFeatGrants } from '../utils/featGrants';
 import { hasRichText } from '../utils/richText';
 import { findMovementProblem } from '../utils/raceMovement';
 
@@ -173,13 +174,16 @@ const parseRaceTraits = async (
       trait,
       ...(level !== undefined && level !== null && { level }),
       ...(uses && { uses: { amount: uses.amount, recharge: uses.recharge } }),
-      proficiencies: (link as Partial<RaceTraitInput>)?.proficiencies
+      proficiencies: (link as Partial<RaceTraitInput>)?.proficiencies,
+      featGrants: (link as Partial<RaceTraitInput>)?.featGrants
     };
   });
 
-  // Proficiency grants: options from this system, for each grant's category
+  // Proficiency grants (options from this system, for each grant's category)
+  // and feat grants (no class table columns to count)
   for (const [index, link] of links.entries()) {
     link.proficiencies = await parseProficiencyGrants(link.proficiencies, systemId, `Trait ${index + 1}`);
+    link.featGrants = await parseFeatGrants(link.featGrants, systemId, `Trait ${index + 1}`);
   }
 
   const ids = links.map((link) => link.trait);
@@ -568,9 +572,6 @@ exports.getRace = catchAsync(
 
 exports.createRace = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    // Ability score bonuses are retired from races (they belong to a future Background)
-    delete req.body.abilityScoreBonuses;
-
     // The system always comes from the URL, never the request body
     const systemId = await findSystemId(req);
 
@@ -649,9 +650,6 @@ exports.updateRace = catchAsync(
     if (req.body.characterSheets !== undefined) {
       req.body.characterSheets = parseCharacterSheets(req.body.characterSheets);
     }
-
-    // Ability score bonuses are retired from races (they belong to a future Background)
-    delete req.body.abilityScoreBonuses;
 
     const systemId = await findSystemId(req);
     const current: StoredRaceWithDefenses | null = await Race.findOne(
