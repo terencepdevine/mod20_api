@@ -1,7 +1,8 @@
 import { Types } from 'mongoose';
-import { DownloadableFileType, ProficiencyGrantInput } from '@mod20/types';
+import { DownloadableFileType, PowerCastingInput, ProficiencyGrantInput } from '@mod20/types';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
+import { parseCasting } from './castingInput';
 
 const AppError = require('./appError');
 
@@ -16,6 +17,16 @@ export interface SubroleSaveData {
   images?: OrderedImage[];
   backgroundImageId?: string | null;
   characterSheets?: DownloadableFileType[];
+  casting?: PowerCastingInput[];
+}
+
+export interface ParseSubroleOptions {
+  // An update: every field is optional. A create needs a name.
+  partial: boolean;
+  // The parent role: its columns are what column amounts count, and
+  // casting starts no earlier than its subroleLevel
+  role: { columns: Array<{ _id: Types.ObjectId }>; subroleLevel: number };
+  maxLevel: number; // The system's
 }
 
 /**
@@ -28,7 +39,7 @@ export interface SubroleSaveData {
 export const parseSubroleInput = async (
   body: unknown,
   systemId: Types.ObjectId,
-  { partial }: { partial: boolean }
+  { partial, role, maxLevel }: ParseSubroleOptions
 ): Promise<SubroleSaveData> => {
   const input = (body ?? {}) as Record<string, unknown>;
   const has = (field: string) => input[field] !== undefined;
@@ -62,6 +73,18 @@ export const parseSubroleInput = async (
   }
 
   if (has('characterSheets')) data.characterSheets = parseCharacterSheets(input.characterSheets);
+
+  // Power systems the subrole adds; the controller checks the role doesn't
+  // already use them
+  if (has('casting')) {
+    data.casting = await parseCasting(input.casting, {
+      systemId,
+      columnIds: role.columns.map((column) => column._id.toString()),
+      label: 'Subrole',
+      maxLevel,
+      minLevel: role.subroleLevel
+    });
+  }
 
   return data;
 };

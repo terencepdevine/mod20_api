@@ -12,6 +12,8 @@ const trackRouter = require('./trackRoutes');
 const equipmentRouter = require('./equipmentRoutes');
 const featRouter = require('./featRoutes');
 const backgroundRouter = require('./backgroundRoutes');
+const powerSystemRouter = require('./powerSystemRoutes');
+const powerRouter = require('./powerRoutes');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
@@ -47,5 +49,7 @@ router.use('/:systemSlug/tracks', trackRouter);
 router.use('/:systemSlug/equipment', equipmentRouter);
 router.use('/:systemSlug/feats', featRouter);
 router.use('/:systemSlug/backgrounds', backgroundRouter);
+router.use('/:systemSlug/power-systems', powerSystemRouter);
+router.use('/:systemSlug/powers', powerRouter);
 
 module.exports = router;

@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
-import { parseSubroleInput } from '../utils/subroleInput';
+import { parseSubroleInput, SubroleSaveData } from '../utils/subroleInput';
+import { assertNoSharedPowerSystems } from '../utils/castingInput';
+import { prunePowerListsForSubrole, removeFromPowerLists } from '../utils/powerLists';
 import { toSlug } from '../utils/slug';
 
 const Subrole = require('../models/subroleModel');
@@ -14,17 +16,41 @@ const catchAsync = require('../utils/catchAsync');
 
 /**
  * The role from the URL, looked up inside its system (role slugs are only
- * unique within a system). 404 when the system or role doesn't exist.
+ * unique within a system), with the system's max level. 404 when the system
+ * or role doesn't exist.
  */
 const findRole = async (req: Request) => {
-  const system = await System.findOne({ slug: req.params.systemSlug }, '_id', { skipPopulation: true });
+  const system = await System.findOne({ slug: req.params.systemSlug }, '_id gameplay.maxLevel', { skipPopulation: true });
   if (!system) throw new AppError('No system found with that slug', 404);
 
-  const role = await Role.findOne({ slug: req.params.sectionSlug, system: system._id }, '_id name system', {
-    skipPopulation: true
-  });
+  const role = await Role.findOne(
+    { slug: req.params.sectionSlug, system: system._id },
+    '_id name system columns._id subroleLevel casting.powerSystem',
+    { skipPopulation: true }
+  );
   if (!role) throw new AppError('No role found with that slug in this system', 404);
-  return role;
+  return { role, maxLevel: system.gameplay.maxLevel as number };
+};
+
+/**
+ * The subrole save data for a request, checked against its role: casting
+ * only adds power systems the role doesn't use
+ */
+const parseForRole = async (
+  req: Request,
+  role: Awaited<ReturnType<typeof findRole>>['role'],
+  maxLevel: number,
+  partial: boolean
+): Promise<SubroleSaveData> => {
+  const data = await parseSubroleInput(req.body, role.system, { partial, role, maxLevel });
+  if (data.casting) {
+    await assertNoSharedPowerSystems(
+      data.casting,
+      [role],
+      (powerSystem) => `${role.name} already casts with ${powerSystem}; a subrole can only add other power systems`
+    );
+  }
+  return data;
 };
 
 const subroleFilter = (role: { _id: unknown }, subroleSlug: string) => ({
@@ -51,7 +77,7 @@ const assertNameFree = async (
 };
 
 exports.getSubroles = catchAsync(async (req: Request, res: Response) => {
-  const role = await findRole(req);
+  const { role } = await findRole(req);
   const subroles = await Subrole.find({ role: role._id }).sort('name');
 
   res.status(200).json({
@@ -62,7 +88,7 @@ exports.getSubroles = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.getSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const role = await findRole(req);
+  const { role } = await findRole(req);
   const subrole = await Subrole.findOne(subroleFilter(role, req.params.subroleSlug), null, {
     populateFeatures: true
   });
@@ -76,8 +102,8 @@ exports.getSubrole = catchAsync(async (req: Request, res: Response, next: NextFu
 
 exports.createSubrole = catchAsync(async (req: Request, res: Response) => {
   // The role and system always come from the URL, never the request body
-  const role = await findRole(req);
-  const data = await parseSubroleInput(req.body, role.system, { partial: false });
+  const { role, maxLevel } = await findRole(req);
+  const data = await parseForRole(req, role, maxLevel, false);
   await assertNameFree(role, data.name);
   const created = await Subrole.create({ ...data, role: role._id, system: role.system });
 
@@ -91,8 +117,8 @@ exports.createSubrole = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const role = await findRole(req);
-  const data = await parseSubroleInput(req.body, role.system, { partial: true });
+  const { role, maxLevel } = await findRole(req);
+  const data = await parseForRole(req, role, maxLevel, true);
   if (data.name !== undefined) {
     const stored = await Subrole.findOne(subroleFilter(role, req.params.subroleSlug), '_id', {
       skipPopulation: true
@@ -107,6 +133,9 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
   });
   if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));
 
+  // Power lists only hold subroles that cast with the power's system, or whose role does
+  if (data.casting) await prunePowerListsForSubrole(subrole._id, { casting: data.casting }, role);
+
   res.status(200).json({
     status: 'success',
     data: { subrole }
@@ -114,13 +143,16 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
 });
 
 exports.deleteSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const role = await findRole(req);
+  const { role } = await findRole(req);
   const subrole = await Subrole.findOneAndDelete(subroleFilter(role, req.params.subroleSlug), {
     skipPopulation: true
   });
   if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));
 
-  await Feature.deleteMany({ entity: subrole._id, entityType: 'Subrole' });
+  await Promise.all([
+    Feature.deleteMany({ entity: subrole._id, entityType: 'Subrole' }),
+    removeFromPowerLists({ subroleIds: [subrole._id] })
+  ]);
 
   res.status(204).json({
     status: 'success',

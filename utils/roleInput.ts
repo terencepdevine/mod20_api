@@ -1,10 +1,11 @@
 import { Types } from 'mongoose';
-import { DownloadableFileType, PrimaryAbilityMode, ProficiencyGrantInput, RoleHitDie } from '@mod20/types';
+import { DownloadableFileType, PowerCastingInput, PrimaryAbilityMode, ProficiencyGrantInput, RoleHitDie } from '@mod20/types';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
 import { parseRoleColumns, RoleColumnSaveData } from './roleColumns';
 import { findColumnReferences } from './columnReferences';
 import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
+import { parseCasting } from './castingInput';
 
 const Ability = require('../models/abilityModel');
 const AppError = require('./appError');
@@ -42,6 +43,7 @@ export interface RoleSaveData {
   characterSheets?: DownloadableFileType[];
   // null removes it
   startingEquipment?: StartingEquipmentSaveData | null;
+  casting?: PowerCastingInput[];
 }
 
 interface ParseRoleOptions {
@@ -231,6 +233,15 @@ export const parseRoleInput = async (
       systemId,
       stored?.startingEquipmentOptionIds
     );
+  }
+
+  // How the role casts. Column amounts count the role's saved columns (those
+  // kept in this request, if it sends columns).
+  if (has('casting')) {
+    const columnIds = data.columns
+      ? data.columns.filter((column) => column._id).map((column) => column._id!.toString())
+      : (stored?.columns.map((column) => column.id) ?? []);
+    data.casting = await parseCasting(input.casting, { systemId, columnIds, label: 'Role', maxLevel });
   }
 
   return data;

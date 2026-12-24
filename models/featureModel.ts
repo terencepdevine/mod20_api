@@ -11,6 +11,8 @@ import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { scalingAmountSchema } from './schemas/scalingAmountSchema';
 import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
 import { MAX_FEAT_GRANTS } from '../utils/featGrants';
+import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchema';
+import { MAX_POWER_GRANTS, StoredPowerGrant } from '../utils/powerGrants';
 import {
   CHOICE_NAME_MAX_LENGTH,
   MAX_CHOICE_OPTIONS,
@@ -41,6 +43,7 @@ export interface FeatureDocument
     | 'choices'
     | 'weaponMastery'
     | 'featGrants'
+    | 'powerGrants'
     | 'createdAt'
     | 'updatedAt'
   > {
@@ -70,6 +73,7 @@ export interface FeatureDocument
     count?: ScalingAmount<Types.ObjectId>;
     categories?: Types.ObjectId[];
   }>;
+  powerGrants: StoredPowerGrant[];
 }
 
 // Choices a feature offers (FeatureChoice in @mod20/types). Choices and
@@ -197,6 +201,15 @@ const featureSchema = new Schema<FeatureDocument>(
         validator: (grants: unknown[]) => grants.length <= MAX_FEAT_GRANTS,
         message: `A feature can grant at most ${MAX_FEAT_GRANTS} feats`
       }
+    },
+    // Powers the feature grants (PowerGrant), checked by parsePowerGrants
+    powerGrants: {
+      type: [powerGrantSchema],
+      default: [],
+      validate: {
+        validator: (grants: unknown[]) => grants.length <= MAX_POWER_GRANTS,
+        message: `A feature can have at most ${MAX_POWER_GRANTS} power grants`
+      }
     }
   },
   {
@@ -227,6 +240,7 @@ featureSchema.pre(/^find/, function (this: any, next: () => void) {
     // Skills or list items, by each grant's category, and tool groups
     .populate({ path: 'proficiencies.options proficiencies.group weaponMastery.categories', select: 'name description' });
   for (const options of featGrantPopulates('featGrants')) this.populate(options);
+  for (const options of powerGrantPopulates('powerGrants')) this.populate(options);
   next();
 });
 

@@ -2,6 +2,7 @@ import mongoose, { Schema, Model, Types } from 'mongoose';
 import { PrimaryAbilityMode, ProficiencyGrant, RoleColumnFormat, RoleFields } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { startingEquipmentItemPath, startingEquipmentSchema } from './schemas/startingEquipmentSchema';
+import { castingPopulates, castingSchema } from './schemas/castingSchema';
 import { DEFAULT_SUBROLE_LEVEL, MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES, ROLE_HIT_DICE } from '../utils/roleInput';
 import { MAX_ROLE_COLUMNS, ROLE_COLUMN_FORMATS, ROLE_COLUMN_NAME_MAX_LENGTH } from '../utils/roleColumns';
 const setSlug = require('../utils/setSlug');
@@ -29,6 +30,8 @@ interface RoleDocument extends RoleFields {
     }>;
     note?: string;
   };
+  // PowerCasting, ids as stored
+  casting: Array<{ powerSystem: Types.ObjectId; [field: string]: unknown }>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -177,6 +180,9 @@ const roleSchema = new Schema<RoleDocument>(
     },
     // Options to choose from (StartingEquipment); absent when none
     startingEquipment: startingEquipmentSchema,
+    // How the role casts (PowerCasting), one entry per power system, checked
+    // by parseCasting
+    casting: { type: [castingSchema], default: [] },
     backgroundImageId: String,
     characterSheets: {
       type: [
@@ -253,6 +259,7 @@ roleSchema.pre(/^find/, function(this: any, next: () => void) {
     select: 'name slug introduction role',
     options: { sort: { name: 1 }, skipPopulation: true }
   });
+  for (const options of castingPopulates('casting')) this.populate(options);
 
   // Only populate features if explicitly requested (prevents timeout when loading systems list)
   // Features will be populated when directly querying a single role

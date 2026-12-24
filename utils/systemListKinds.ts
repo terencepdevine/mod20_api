@@ -1,4 +1,4 @@
-import { SystemListKind, SystemListLinkField } from '@mod20/types';
+import { SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
 
 interface SystemListDefault {
   name: string;
@@ -7,6 +7,8 @@ interface SystemListDefault {
   // Only in kinds with a SYSTEM_LIST_LINKS entry: the name of a default of
   // the linked kind (Lute: Musical Instruments)
   link?: string;
+  // Only in time-units: an action type, a reaction or a length of time
+  timeKind?: TimeUnitKind;
 }
 
 export interface SystemListLink {
@@ -43,6 +45,13 @@ const SHIELD = 'Shield';
  * default is shown simply as "Speed" (Walk in 5e).
  */
 export const SYSTEM_LIST_KINDS_WITH_DEFAULT: readonly SystemListKind[] = ['movement-types'];
+
+/**
+ * Kinds whose items say what they measure (timeKind, required there): time
+ * units are action types (Action), reactions (Reaction) or lengths (Minute)
+ */
+export const SYSTEM_LIST_KINDS_WITH_TIME_KIND: readonly SystemListKind[] = ['time-units'];
+export const TIME_UNIT_KINDS: readonly TimeUnitKind[] = ['action', 'reaction', 'length'];
 
 /**
  * 5e defaults every new system is seeded with. Keyed by every SystemListKind,
@@ -430,6 +439,25 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
       name: 'Rare',
       description: '<p>Rare languages are secret, ancient or spoken by otherworldly beings.</p>'
     }
+  ],
+  // What a power's casting time and duration are measured in (2024)
+  'time-units': [
+    { name: 'Action', timeKind: 'action' },
+    { name: 'Bonus Action', timeKind: 'action' },
+    { name: 'Reaction', timeKind: 'reaction' },
+    { name: 'Round', timeKind: 'length' },
+    { name: 'Minute', timeKind: 'length' },
+    { name: 'Hour', timeKind: 'length' },
+    { name: 'Day', timeKind: 'length' }
+  ],
+  // The shapes of a power's area of effect (2024)
+  'area-shapes': [
+    { name: 'Cone', description: "<p>Extends from a point in a direction; its width at any point equals that point's distance from the origin.</p>" },
+    { name: 'Cube', description: '<p>Its origin lies on one face; its size is the length of each side.</p>' },
+    { name: 'Cylinder', description: '<p>Its origin is the center of a circle at the top or bottom; its size is the radius and height.</p>' },
+    { name: 'Emanation', description: '<p>Extends from a creature or object in every direction and moves with it.</p>' },
+    { name: 'Line', description: '<p>Extends from its origin in a straight path; its size is its length, with a stated width.</p>' },
+    { name: 'Sphere', description: '<p>Extends outward from its origin point; its size is the radius.</p>' }
   ]
 };
 

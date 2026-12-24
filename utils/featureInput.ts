@@ -13,6 +13,7 @@ import { parseProficiencyGrants } from './proficiencyGrants';
 import { parseScalingAmount } from './scalingAmount';
 import { assertSystemListItems } from './systemListRefs';
 import { parseFeatGrants } from './featGrants';
+import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
 
 const AppError = require('./appError');
 
@@ -70,6 +71,7 @@ export interface FeatureChanges {
     choices?: FeatureChoiceSaveData[];
     weaponMastery?: FeatureWeaponMasteryInput;
     featGrants?: FeatGrantInput[];
+    powerGrants?: StoredPowerGrant[];
   };
   $unset: { description?: ''; uses?: ''; improves?: ''; weaponMastery?: '' };
 }
@@ -93,7 +95,14 @@ export interface FeatureOwnerContext {
  * features an optional short rest regain. Amounts are ScalingAmounts of the
  * owner's system and columns.
  */
-const parseFeatureUses = async (raw: unknown, { systemId, columnIds }: FeatureOwnerContext) => {
+/**
+ * Validates FeatureUses: an amount, a recharge, and (long rest only) uses
+ * regained on a short rest. Also used by power grants' casting.
+ */
+export const parseFeatureUses = async (
+  raw: unknown,
+  { systemId, columnIds }: Pick<FeatureOwnerContext, 'systemId' | 'columnIds'>
+) => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new AppError('uses must be { amount, recharge, shortRestRegain? } or null', 400);
   }
@@ -318,6 +327,16 @@ export const parseFeatureInput = async (
   // Feats the feature grants; column counts use the owner's columns
   if (input.featGrants !== undefined) {
     changes.$set.featGrants = await parseFeatGrants(input.featGrants, context.systemId, 'Feature', context.columnIds);
+  }
+
+  // Domain Spells, Magic Initiate: fixed powers or a choice
+  if (input.powerGrants !== undefined) {
+    changes.$set.powerGrants = await parsePowerGrants(input.powerGrants, {
+      systemId: context.systemId,
+      columnIds: context.columnIds,
+      label: 'Feature',
+      maxLevel: context.maxLevel
+    });
   }
 
   if (input.showInTable !== undefined) {

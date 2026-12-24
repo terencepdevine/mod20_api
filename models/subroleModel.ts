@@ -1,6 +1,7 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
 import { ProficiencyGrant, SubroleFields } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
+import { castingPopulates, castingSchema } from './schemas/castingSchema';
 import { MAX_GALLERY_IMAGES } from '../utils/mediaInput';
 
 const setSlug = require('../utils/setSlug');
@@ -12,6 +13,8 @@ interface SubroleDocument extends SubroleFields {
   role: Types.ObjectId;
   system: Types.ObjectId;
   proficiencies: ProficiencyGrant<Types.ObjectId>[];
+  // PowerCasting, ids as stored
+  casting: Array<{ powerSystem: Types.ObjectId; [field: string]: unknown }>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -86,6 +89,10 @@ subroleSchema.index({ system: 1 });
 // Skill, weapon, armor and tool proficiencies (ProficiencyGrant), validated by parseSubroleInput
 addProficiencyGrants(subroleSchema, 'proficiencies');
 
+// Power systems the subrole adds (PowerCasting), none its role uses; checked
+// by parseCasting and the subrole controller
+subroleSchema.add({ casting: { type: [castingSchema], default: [] } });
+
 // Level-gated features (stored in the features collection)
 subroleSchema.virtual('features', {
   ref: 'Feature',
@@ -105,6 +112,7 @@ subroleSchema.pre(/^find/, function (this: any, next: () => void) {
   // level the subrole is chosen at
   this.populate({ path: 'role', select: 'name slug subroleLevel columns', options: { skipPopulation: true } })
     .populate({ path: 'proficiencies.options proficiencies.group', select: 'name description' });
+  for (const options of castingPopulates('casting')) this.populate(options);
 
   // Features only for a single subrole (populateFeatures), as for roles
   if (this.options.populateFeatures) {

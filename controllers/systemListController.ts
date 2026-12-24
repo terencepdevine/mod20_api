@@ -1,12 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
-import { SystemListItemInput, SystemListKind, SystemListLinkField } from '@mod20/types';
+import { SystemListItemInput, SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
 import { findSystemId } from '../utils/systemScope';
 import {
   isSystemListKind,
   SYSTEM_LIST_KINDS_WITH_DEFAULT,
+  SYSTEM_LIST_KINDS_WITH_TIME_KIND,
   SYSTEM_LIST_LINK_FIELDS,
-  SYSTEM_LIST_LINKS
+  SYSTEM_LIST_LINKS,
+  TIME_UNIT_KINDS
 } from '../utils/systemListKinds';
 import { toSlug } from '../utils/slug';
 import { findListItemsInUse } from '../utils/systemListRefs';
@@ -25,6 +27,7 @@ interface ParsedItem {
   description?: string;
   isDefault: boolean;
   link?: string; // The linked item's id, stored in the kind's SYSTEM_LIST_LINKS field
+  timeKind?: TimeUnitKind; // time-units only
   order: number;
 }
 
@@ -42,7 +45,8 @@ const findListItems = (systemId: Types.ObjectId, kind: SystemListKind) =>
  * Kinds with a default allow isDefault on at most one item. Kinds with a link
  * (SYSTEM_LIST_LINKS) allow an id in the link's field on any item, such as a
  * tool's group (checked against the system by checkLinks); other link fields
- * are refused.
+ * are refused. Time units say what they measure (timeKind: action,
+ * reaction or length); other kinds have none.
  */
 const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const items = (body as { items?: unknown })?.items;
@@ -54,6 +58,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const ids = new Set<string>();
   const allowsDefault = SYSTEM_LIST_KINDS_WITH_DEFAULT.includes(kind);
   const linkField = SYSTEM_LIST_LINKS[kind]?.field;
+  const hasTimeKind = SYSTEM_LIST_KINDS_WITH_TIME_KIND.includes(kind);
   let defaultName: string | null = null;
 
   return items.map((raw: unknown, order: number) => {
@@ -107,6 +112,12 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       throw new AppError(`${position} has an invalid ${linkField}`, 400);
     }
 
+    const { timeKind } = input;
+    if (hasTimeKind && !TIME_UNIT_KINDS.includes(timeKind as TimeUnitKind)) {
+      throw new AppError(`"${trimmedName}": timeKind must be action, reaction or length`, 400);
+    }
+    if (!hasTimeKind && timeKind !== undefined) throw new AppError(`The ${kind} list has no timeKind`, 400);
+
     // Descriptions are rich text; an empty editor ("<p></p>") means none
     const hasDescription = hasRichText(description);
 
@@ -117,6 +128,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       description: hasDescription ? description!.trim() : undefined,
       isDefault: isDefault === true,
       link: link || undefined,
+      ...(hasTimeKind && { timeKind: timeKind as TimeUnitKind }),
       order
     };
   });
@@ -147,10 +159,8 @@ const replaceList = async (
   items: ParsedItem[],
   session: ClientSession
 ) => {
-  const existing: Array<{ _id: Types.ObjectId; slug: string; name: string }> = await SystemListItem.find(
-    { system: systemId, kind },
-    '_id slug name'
-  ).session(session);
+  const existing: Array<{ _id: Types.ObjectId; slug: string; name: string; timeKind?: TimeUnitKind }> =
+    await SystemListItem.find({ system: systemId, kind }, '_id slug name timeKind').session(session);
   const existingSlugs = new Map(existing.map((doc) => [doc._id.toString(), doc.slug]));
 
   const unknown = items.find((item) => item.id && !existingSlugs.has(item.id));
@@ -165,6 +175,18 @@ const replaceList = async (
       throw new AppError(`Can't remove items that are in use. ${inUse.join('. ')}.`, 400);
     }
     await SystemListItem.deleteMany({ _id: { $in: removed.map((doc) => doc._id) } }, { session });
+  }
+
+  // What a time unit measures can't change while something uses it (a
+  // duration needs a length)
+  const retyped = existing.filter((doc) =>
+    items.some((item) => item.id === doc._id.toString() && item.timeKind !== doc.timeKind)
+  );
+  if (retyped.length) {
+    const inUse = await findListItemsInUse(kind, retyped);
+    if (inUse.length) {
+      throw new AppError(`Can't change what a time unit measures while it is in use. ${inUse.join('. ')}.`, 400);
+    }
   }
 
   // Renamed items first take their own id as a temporary slug, so names can be
@@ -184,16 +206,18 @@ const replaceList = async (
   // isDefault only as true, and the kind's link
   const linkField: SystemListLinkField | undefined = SYSTEM_LIST_LINKS[kind]?.field;
   for (const item of items) {
-    const { id, description, isDefault, link, ...fields } = item;
+    const { id, description, isDefault, link, timeKind, ...fields } = item;
     const optional = {
       ...(description && { description }),
       ...(isDefault && { isDefault }),
-      ...(linkField && link && { [linkField]: link })
+      ...(linkField && link && { [linkField]: link }),
+      ...(timeKind && { timeKind })
     };
     const unset = {
       ...(!description && { description: '' }),
       ...(!isDefault && { isDefault: '' }),
-      ...(linkField && !link && { [linkField]: '' })
+      ...(linkField && !link && { [linkField]: '' }),
+      ...(!timeKind && { timeKind: '' })
     };
     if (id) {
       await SystemListItem.updateOne(
