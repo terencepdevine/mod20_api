@@ -144,7 +144,7 @@ export interface GameplaySettings {
   units: SystemUnits;
 }
 
-interface StoredGameplaySettings {
+export interface StoredGameplaySettings {
   maxLevel?: number;
   proficiencyBonus?: number[];
   multiclassing?: Partial<SystemMulticlassing>;

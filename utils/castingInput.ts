@@ -7,6 +7,7 @@ import {
   PowerSystemRules
 } from '@mod20/types';
 import { parseScalingAmount } from './scalingAmount';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -132,10 +133,8 @@ export const parseCasting = async (
     if (typeof book !== 'boolean') throw new AppError(`${at}: book must be true or false`, 400);
     if (book && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
 
-    if (input.description !== undefined && input.description !== null && typeof input.description !== 'string') {
-      throw new AppError(`${at}: description must be text`, 400);
-    }
-    const description = typeof input.description === 'string' ? input.description.trim() : '';
+    // Rich text; null clears it
+    const description = input.description === null ? '' : (parseRichText(input.description, `${at}: description`) ?? '');
 
     casting.push({
       powerSystem: powerSystem._id.toString(),

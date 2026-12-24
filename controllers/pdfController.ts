@@ -4,62 +4,24 @@ import path from 'path';
 import fs from 'fs';
 
 const Pdf = require('../models/pdfModel');
+const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { PDF_LIBRARY_DIR, removePdfFile } from '../utils/mediaFiles';
+import { PDF_LIBRARY_DIR, removePdfFile, uploadBaseName } from '../utils/mediaFiles';
+import { findMediaUsers, PDF_REFERENCES } from '../utils/mediaRefs';
+import { isHexId } from '../utils/objectId';
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
 }
 
-// Multer storage configuration for PDF library
-const multerStorage = multer.diskStorage({
-  destination: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, destination: string) => void
-  ) => {
-    const uploadPath = PDF_LIBRARY_DIR;
-    // Ensure directory exists
-    if (!fs.existsSync(uploadPath)) {
-      fs.mkdirSync(uploadPath, { recursive: true });
-    }
-    cb(null, uploadPath);
-  },
-  filename: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, filename: string) => void
-  ) => {
-    // Create unique filename with timestamp
-    const ext = path.extname(file.originalname);
-    const baseName = path.basename(file.originalname, ext);
-    const sanitized = baseName
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '');
-    const uniqueFilename = `${sanitized}-${Date.now()}${ext}`;
-    cb(null, uniqueFilename);
-  }
-});
+// Every PDF starts with this, whatever its name or the type the browser sent
+const PDF_SIGNATURE = Buffer.from('%PDF-');
 
-// File filter to accept only PDFs
-const multerFilter = (
-  req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  if (file.mimetype === 'application/pdf') {
-    cb(null, true);
-  } else {
-    cb(new AppError('Not a PDF! Please upload only PDF files.', 400));
-  }
-};
-
+// Uploads stay in memory until every check passes
 const upload = multer({
-  storage: multerStorage,
-  fileFilter: multerFilter,
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 50 * 1024 * 1024 // 50MB limit
   }
@@ -67,40 +29,45 @@ const upload = multer({
 
 exports.uploadPdfMiddleware = upload.single('pdf');
 
-// Upload PDF to library
+/**
+ * Uploads a PDF to a system's library. The content must start like a PDF and
+ * the system must exist before anything is written; it's always saved as .pdf.
+ */
 exports.uploadPdf = catchAsync(
   async (req: RequestWithFile, res: Response, next: NextFunction) => {
     if (!req.file) {
       return next(new AppError('Please upload a PDF file', 400));
     }
-
     const { system, alt } = req.body;
-
-    if (!system) {
-      // Delete the uploaded file if system is missing
-      fs.unlinkSync(req.file.path);
-      return next(new AppError('System ID is required', 400));
+    if (!isHexId(system) || !(await System.exists({ _id: system }))) {
+      return next(new AppError('No System found with that ID', 404));
+    }
+    const { buffer, originalname } = req.file;
+    if (!buffer.subarray(0, PDF_SIGNATURE.length).equals(PDF_SIGNATURE)) {
+      return next(new AppError('Not a PDF! Please upload only PDF files.', 400));
     }
 
-    // Get file stats
-    const stats = fs.statSync(req.file.path);
-
-    // Create PDF document in database
-    const pdf = await Pdf.create({
-      filename: req.file.filename,
-      originalName: req.file.originalname,
+    const filename = `${uploadBaseName(originalname)}.pdf`;
+    const pdf = new Pdf({
+      filename,
+      originalName: originalname,
       system,
-      fileSize: stats.size,
-      alt: alt || req.file.originalname,
+      fileSize: buffer.length,
+      alt: alt || originalname,
       uploadedAt: new Date()
     });
+    await pdf.validate();
 
-    res.status(201).json({
-      status: 'success',
-      data: {
-        pdf
-      }
-    });
+    await fs.promises.mkdir(PDF_LIBRARY_DIR, { recursive: true });
+    try {
+      await fs.promises.writeFile(path.join(PDF_LIBRARY_DIR, filename), buffer);
+      await pdf.save();
+    } catch (error) {
+      await removePdfFile(filename);
+      throw error;
+    }
+
+    sendItem(res, pdf, 201);
   }
 );
 
@@ -115,13 +82,7 @@ exports.getPdfsBySystem = catchAsync(
 
     const pdfs = await Pdf.find({ system: systemId }).sort({ uploadedAt: -1 });
 
-    res.status(200).json({
-      status: 'success',
-      results: pdfs.length,
-      data: {
-        pdfs
-      }
-    });
+    sendList(res, pdfs);
   }
 );
 
@@ -136,16 +97,19 @@ exports.deletePdf = catchAsync(
       return next(new AppError('No PDF found with that ID', 404));
     }
 
+    // Refused while a character sheet still offers it
+    const users = await findMediaUsers(PDF_REFERENCES, pdf.filename);
+    if (users.length) {
+      return next(new AppError(`"${pdf.originalName}" can't be deleted: it is used by ${users.join('; ')}`, 400));
+    }
+
     // Delete file from filesystem
     await removePdfFile(pdf.filename);
 
     // Delete from database
     await Pdf.findByIdAndDelete(pdfId);
 
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    sendDeleted(res);
   }
 );
 
@@ -165,11 +129,6 @@ exports.updatePdf = catchAsync(
       return next(new AppError('No PDF found with that ID', 404));
     }
 
-    res.status(200).json({
-      status: 'success',
-      data: {
-        pdf
-      }
-    });
+    sendItem(res, pdf);
   }
 );

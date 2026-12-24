@@ -1,12 +1,14 @@
-const express = require('express');
+import express from 'express';
+import { forgotPasswordLimit, loginLimit, signupLimit } from '../utils/authLimits';
 const userController = require('./../controllers/userController');
 const authController = require('./../controllers/authController');
 
 const router = express.Router();
 
-router.post('/signup', authController.signup);
-router.post('/login', authController.login);
-router.post('/forgotPassword', authController.forgotPassword);
+// Per email address, on top of app.ts's per-IP limit on failed attempts
+router.post('/signup', signupLimit, authController.signup);
+router.post('/login', loginLimit, authController.login);
+router.post('/forgotPassword', forgotPasswordLimit, authController.forgotPassword);
 router.patch('/resetPassword/:token', authController.resetPassword);
 
 // Protect all routes after this middleware

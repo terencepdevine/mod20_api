@@ -1,21 +1,22 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { Types } from 'mongoose';
 import { findSystemId } from '../utils/systemScope';
-import { hasRichText } from '../utils/richText';
+import { parseRichText } from '../utils/richText';
 
 const Track = require('../models/trackModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Track fields a request may set; slug comes from the name, system from the URL
 const TRACK_FIELDS = ['name', 'description', 'min', 'max', 'start', 'direction', 'thresholds', 'order'] as const;
 
 /**
- * Rich text with no visible text (an empty editor, "<p></p>") is stored as
- * no description.
+ * A rich text description, cleaned; null or an empty editor ("<p></p>") is
+ * stored as no description
  */
-const richTextOrUndefined = (value: unknown): unknown =>
-  typeof value === 'string' && !hasRichText(value) ? undefined : value;
+const richTextOrUndefined = (value: unknown, label: string): string | undefined =>
+  value === null ? undefined : parseRichText(value, label);
 
 /**
  * Maps a request's thresholds (TrackThresholdInput) to stored subdocuments.
@@ -39,7 +40,7 @@ const toThresholds = (raw: unknown, existingIds: Set<string>): unknown => {
       name,
       from,
       to,
-      description: richTextOrUndefined(description),
+      description: richTextOrUndefined(description, `Threshold ${index + 1} description`),
       roll: typeof roll === 'string' && !roll.trim() ? undefined : roll,
       conditions: conditions ?? []
     };
@@ -56,7 +57,7 @@ const pickTrackFields = (body: unknown, existingThresholdIds: Set<string>): Reco
   for (const field of TRACK_FIELDS) {
     if (!(field in input)) continue;
     const value = input[field];
-    if (field === 'description') fields.description = richTextOrUndefined(value);
+    if (field === 'description') fields.description = richTextOrUndefined(value, 'description');
     else if (field === 'thresholds') fields.thresholds = toThresholds(value, existingThresholdIds);
     else fields[field] = value;
   }
@@ -99,11 +100,7 @@ exports.getTracks = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const tracks = await Track.find({ system: await findSystemId(req) }).sort({ order: 1 });
 
-    res.status(200).json({
-      status: 'success',
-      results: tracks.length,
-      data: { items: tracks }
-    });
+    sendList(res, tracks);
   }
 );
 
@@ -112,10 +109,7 @@ exports.getTrack = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const track = await findTrackBySlug(req);
 
-    res.status(200).json({
-      status: 'success',
-      data: track
-    });
+    sendItem(res, track);
   }
 );
 
@@ -132,10 +126,7 @@ exports.createTrack = catchAsync(
     });
     await saveTrack(track);
 
-    res.status(201).json({
-      status: 'success',
-      data: await Track.findById(track._id)
-    });
+    sendItem(res, await Track.findById(track._id), 201);
   }
 );
 
@@ -149,10 +140,7 @@ exports.updateTrack = catchAsync(
     track.set(pickTrackFields(req.body, thresholdIds));
     await saveTrack(track);
 
-    res.status(200).json({
-      status: 'success',
-      data: await Track.findById(track._id)
-    });
+    sendItem(res, await Track.findById(track._id));
   }
 );
 
@@ -162,9 +150,6 @@ exports.deleteTrack = catchAsync(
     const track = await findTrackBySlug(req, { skipPopulation: true });
     await track.deleteOne();
 
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    sendDeleted(res);
   }
 );

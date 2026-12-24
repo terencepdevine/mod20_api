@@ -1,0 +1,114 @@
+// First: a temporary working directory (fixImageRecords reads public/ from it)
+import { tempWorkingDir } from '../setup/tempWorkingDir';
+import { spawnSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import mongoose from 'mongoose';
+import sharp from 'sharp';
+import { testDatabaseUri } from '../setup/database';
+import { createAdmin, createSystem, TestSystem } from '../helpers';
+
+/**
+ * The repair scripts of prompts 1 to 4, and the server's start-up check, run
+ * as the user runs them, against this test file's in-memory database. They
+ * load the compiled code: `npm test` builds first.
+ */
+
+const API_DIR = path.resolve(__dirname, '../..');
+const DIST = path.join(API_DIR, 'dist/mod20_api');
+
+// Runs a script with only the settings it needs: never config.env
+const runScript = (script: string, apply = false) => {
+  const result = spawnSync('node', [path.join(API_DIR, 'scripts', script), ...(apply ? ['--apply'] : [])], {
+    cwd: tempWorkingDir,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DATABASE: testDatabaseUri() }
+  });
+  if (result.status !== 0) throw new Error(`${script} failed: ${result.stderr}`);
+  return result.stdout;
+};
+
+let system: TestSystem;
+
+beforeAll(async () => {
+  if (!fs.existsSync(path.join(DIST, 'server.js'))) throw new Error('Build the API first (npm run build): the scripts load dist/');
+  system = await createSystem(await createAdmin(), 'Scripts');
+});
+
+it('relinkLanguages adds languages missing from their system (prompt 3)', async () => {
+  const Language = require('../../models/languageModel');
+  const System = require('../../models/systemModel');
+  const orphan = await Language.create({ name: 'Old Tongue', system: system.id, order: 99 });
+
+  expect(runScript('relinkLanguages.js')).toMatch(/Scripts: Old Tongue[\s\S]*1 language\(s\) to add/);
+  expect(await System.exists({ _id: system.id, 'gameplay.languages': orphan._id })).toBeNull();
+  runScript('relinkLanguages.js', true);
+  expect(await System.exists({ _id: system.id, 'gameplay.languages': orphan._id })).toBeTruthy();
+});
+
+it('migrateUserRoles moves old course roles to user (prompt 4)', async () => {
+  const users = mongoose.connection.collection('users');
+  const { insertedId } = await users.insertOne({ name: 'Old Guide', email: 'guide@example.test', role: 'lead-guide' });
+
+  expect(runScript('migrateUserRoles.js')).toMatch(/Old Guide: "lead-guide" -> "user"[\s\S]*1 user\(s\) to move/);
+  runScript('migrateUserRoles.js', true);
+  expect((await users.findOne({ _id: insertedId }))?.role).toBe('user');
+});
+
+it('cleanRichText cleans stored rich text (prompt 2)', async () => {
+  const traits = mongoose.connection.collection('traits');
+  const { insertedId } = await traits.insertOne({
+    name: 'Bad Trait',
+    slug: 'bad-trait',
+    system: new mongoose.Types.ObjectId(system.id),
+    description: '<p>ok</p><script>alert(1)</script>'
+  });
+
+  expect(runScript('cleanRichText.js')).toMatch(/Trait "Bad Trait" description[\s\S]*1 field\(s\) in 1 record\(s\) to clean/);
+  runScript('cleanRichText.js', true);
+  expect((await traits.findOne({ _id: insertedId }))?.description).toBe('<p>ok</p>');
+});
+
+it('fixImageRecords corrects stored sizes and lists missing files (prompt 1)', async () => {
+  const Image = require('../../models/imageModel');
+  const mediaDir = path.join(tempWorkingDir, 'public/img/media');
+  fs.mkdirSync(mediaDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(mediaDir, 'real.png'),
+    await sharp({ create: { width: 64, height: 32, channels: 3, background: 'blue' } }).png().toBuffer()
+  );
+  const record = { originalName: 'x', alt: 'x', fileSize: 1, mimetype: 'image/png', system: system.id };
+  const real = await Image.create({ ...record, filename: 'real.png', dimensions: { width: 800, height: 600 } });
+  await Image.create({ ...record, filename: 'missing.png', dimensions: { width: 800, height: 600 } });
+
+  const dry = runScript('fixImageRecords.js');
+  expect(dry).toMatch(/real\.png .*800 x 600 image\/png -> 64 x 32 image\/png/);
+  expect(dry).toMatch(/missing file: missing\.png/);
+  runScript('fixImageRecords.js', true);
+  expect((await Image.findById(real._id).lean()).dimensions).toEqual({ width: 64, height: 32 });
+  expect(fs.existsSync(path.join(mediaDir, 'real.png'))).toBe(true);
+});
+
+describe('starting the server (prompt 4)', () => {
+  const start = (env: Record<string, string>) =>
+    spawnSync('node', [path.join(DIST, 'server.js')], {
+      // No config.env here, so only these settings exist
+      cwd: tempWorkingDir,
+      encoding: 'utf8',
+      timeout: 20000,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...env }
+    });
+
+  it('stops naming the missing settings', () => {
+    const result = start({});
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Can't start: DATABASE, JWT_SECRET not set/);
+  });
+
+  it('needs DATABASE_PASSWORD only for a <PASSWORD> placeholder, and never prints values', () => {
+    const result = start({ DATABASE: 'mongodb://user:<PASSWORD>@nowhere.invalid/db', JWT_SECRET: 'not-a-real-secret' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/Can't start: DATABASE_PASSWORD not set/);
+    expect(result.stderr + result.stdout).not.toMatch(/not-a-real-secret/);
+  });
+});

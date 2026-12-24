@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { Types } from 'mongoose';
 
 const Image = require('../models/imageModel');
@@ -28,6 +29,29 @@ export const IMAGE_RESIZE_CONFIG = {
   }
 };
 
+/** A resized version's filename: "drow-123.png" -> "drow-123-thumb.png" */
+export const imageVersionName = (filename: string, suffix: string): string => {
+  const ext = path.extname(filename);
+  return `${path.basename(filename, ext)}${suffix}${ext}`;
+};
+
+/**
+ * A unique filename base for an upload, from its original name: letters and
+ * digits only, then the time and a random part ("High Elf.png" ->
+ * "high-elf-1766000000000-a1b2c3"). The caller adds the extension of the
+ * detected format.
+ */
+export const uploadBaseName = (originalName: string): string => {
+  const base =
+    path
+      .basename(originalName, path.extname(originalName))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'file';
+  return `${base}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+};
+
 // Removes a file if it exists
 const removeFile = (filePath: string) => fs.promises.rm(filePath, { force: true });
 
@@ -35,11 +59,7 @@ const removeFile = (filePath: string) => fs.promises.rm(filePath, { force: true 
  * Removes an image's original file and all of its resized versions.
  */
 export const removeImageFiles = async (filename: string): Promise<void> => {
-  const ext = path.extname(filename);
-  const baseName = path.basename(filename, ext);
-  const versions = Object.values(IMAGE_RESIZE_CONFIG).map(
-    ({ suffix }) => `${baseName}${suffix}${ext}`
-  );
+  const versions = Object.values(IMAGE_RESIZE_CONFIG).map(({ suffix }) => imageVersionName(filename, suffix));
 
   await Promise.all(
     [filename, ...versions].map((file) => removeFile(path.join(IMAGE_MEDIA_DIR, file)))

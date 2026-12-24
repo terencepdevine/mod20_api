@@ -3,105 +3,75 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import sharp from 'sharp';
-// import sizeOf from 'image-size'; // Commented out - install with: npm install image-size @types/image-size
 
 const Image = require('../models/imageModel');
+const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 const APIFeatures = require('../utils/apiFeatures');
-import { IMAGE_MEDIA_DIR, IMAGE_RESIZE_CONFIG, removeImageFiles } from '../utils/mediaFiles';
-
-// Generic image resize function
-async function resizeImage(
-  originalPath: string,
-  originalFilename: string,
-  imageType: string
-) {
-  const config =
-    IMAGE_RESIZE_CONFIG[imageType as keyof typeof IMAGE_RESIZE_CONFIG];
-  if (!config) {
-    throw new Error(`Unknown image type: ${imageType}`);
-  }
-
-  // Wait a small amount of time for file to be fully written by multer
-  await new Promise(resolve => setTimeout(resolve, 100));
-
-  // Create new filename for the resized version
-  const ext = path.extname(originalFilename);
-  const baseName = path.basename(originalFilename, ext);
-  const resizedFilename = `${baseName}${config.suffix}${ext}`;
-  const resizedPath = path.join(path.dirname(originalPath), resizedFilename);
-
-  // Resize image based on configuration
-  await sharp(originalPath)
-    .resize(config.width, config.height, {
-      fit: 'cover',
-      position: 'center'
-    })
-    .toFile(resizedPath);
-
-  // Get the new file stats and metadata
-  const resizedStats = fs.statSync(resizedPath);
-  const resizedMetadata = await sharp(resizedPath).metadata();
-
-  return {
-    filename: resizedFilename,
-    dimensions: {
-      width: resizedMetadata.width || config.width,
-      height: resizedMetadata.height || config.height
-    },
-    fileSize: resizedStats.size
-  };
-}
+import {
+  IMAGE_MEDIA_DIR,
+  IMAGE_RESIZE_CONFIG,
+  imageVersionName,
+  removeImageFiles,
+  uploadBaseName
+} from '../utils/mediaFiles';
+import { findMediaUsers, IMAGE_REFERENCES } from '../utils/mediaRefs';
+import { isHexId } from '../utils/objectId';
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
 }
 
-// Multer storage configuration for media library
-const multerStorage = multer.diskStorage({
-  destination: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, destination: string) => void
-  ) => {
-    const uploadPath = IMAGE_MEDIA_DIR;
-    // Ensure directory exists
-    if (!fs.existsSync(uploadPath)) {
-      fs.mkdirSync(uploadPath, { recursive: true });
-    }
-    cb(null, uploadPath);
-  },
-  filename: (
-    req: Request,
-    file: Express.Multer.File,
-    cb: (error: Error | null, filename: string) => void
-  ) => {
-    // Create unique filename with timestamp
-    const ext = path.extname(file.originalname);
-    const baseName = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9]/g, '-');
-    const filename = `${baseName}-${Date.now()}${ext}`;
-    cb(null, filename);
-  }
-});
+// The formats accepted, by what sharp detects: the file's extension and
+// mimetype come from here, never from the name or type the browser sent.
+// SVG is refused: it can carry scripts.
+const IMAGE_FORMATS: Record<string, { ext: string; mimetype: string }> = {
+  jpeg: { ext: 'jpg', mimetype: 'image/jpeg' },
+  png: { ext: 'png', mimetype: 'image/png' },
+  webp: { ext: 'webp', mimetype: 'image/webp' },
+  gif: { ext: 'gif', mimetype: 'image/gif' },
+  avif: { ext: 'avif', mimetype: 'image/avif' }
+};
 
-const multerFilter = (
-  req: Request,
-  file: Express.Multer.File,
-  cb: multer.FileFilterCallback
-) => {
-  if (file.mimetype.startsWith('image')) {
-    cb(null, true);
-  } else {
-    cb(new AppError('Not an image! Please upload only images.', 400));
+const NOT_AN_IMAGE = 'Not an accepted image: upload a JPEG, PNG, WebP, GIF or AVIF file';
+
+/**
+ * Reads an upload with sharp: its format (refusing anything not in
+ * IMAGE_FORMATS, or that sharp can't read) and its size as displayed, after
+ * EXIF rotation
+ */
+const inspectImage = async (buffer: Buffer) => {
+  let metadata: sharp.Metadata;
+  try {
+    metadata = await sharp(buffer).metadata();
+  } catch {
+    throw new AppError(NOT_AN_IMAGE, 400);
+  }
+  // sharp reports AVIF as HEIF with AV1 compression; other HEIF (HEIC) isn't accepted
+  const format = metadata.format === 'heif' && metadata.compression === 'av1' ? 'avif' : metadata.format;
+  const accepted = IMAGE_FORMATS[format];
+  const { width, height } = metadata.autoOrient ?? {};
+  if (!accepted || !width || !height) throw new AppError(NOT_AN_IMAGE, 400);
+  return { ...accepted, width, height };
+};
+
+/** Parses tags sent as a JSON array or comma-separated text */
+const parseTags = (tags: unknown): string[] => {
+  if (Array.isArray(tags)) return tags.map(String);
+  if (typeof tags !== 'string' || !tags.trim()) return [];
+  try {
+    const parsed = JSON.parse(tags);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return tags.split(',').map((tag) => tag.trim()).filter(Boolean);
   }
 };
 
+// Uploads stay in memory until every check passes
 const upload = multer({
-  storage: multerStorage,
-  fileFilter: multerFilter,
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 10 * 1024 * 1024 // 10MB limit
   }
@@ -109,98 +79,56 @@ const upload = multer({
 
 exports.uploadImageFile = upload.single('image');
 
-// Upload new image to media library
+/**
+ * Uploads an image to a system's media library. The file is checked with
+ * sharp and the system must exist before anything is written; then the
+ * original and its resized versions (rotated upright) are saved under the
+ * detected format's extension.
+ */
 exports.uploadImage = catchAsync(
   async (req: RequestWithFile, res: Response, next: NextFunction) => {
     if (!req.file) {
       return next(new AppError('Please provide an image file', 400));
     }
-
-    // Get image dimensions (using image-size package - install with: npm install image-size @types/image-size)
-    // For now, using default dimensions - implement proper dimension detection after installing image-size
-    const dimensions = { width: 800, height: 600 }; // Default dimensions - replace with sizeOf(req.file.path) after installing image-size
-
-    // TODO: Uncomment after installing image-size package
-    // const filePath = req.file.path;
-    // const dimensions = sizeOf(filePath);
-    // if (!dimensions || !dimensions.width || !dimensions.height) {
-    //   fs.unlinkSync(filePath);
-    //   return next(new AppError('Unable to read image dimensions', 400));
-    // }
-
-    // Extract additional fields from request body
-    const { description, alt, tags, system, imageType } = req.body;
-
-    // System is required for all images
-    if (!system) {
-      return next(new AppError('System ID is required for image upload', 400));
+    const { description, alt, tags, system } = req.body;
+    if (!isHexId(system) || !(await System.exists({ _id: system }))) {
+      return next(new AppError('No System found with that ID', 404));
     }
+    const { buffer, originalname } = req.file;
+    const detected = await inspectImage(buffer);
 
-    // Parse tags if provided as string
-    let parsedTags = [];
-    if (tags) {
-      try {
-        parsedTags = typeof tags === 'string' ? JSON.parse(tags) : tags;
-      } catch (e) {
-        parsedTags =
-          typeof tags === 'string'
-            ? tags.split(',').map((tag: string) => tag.trim())
-            : [];
-      }
-    }
-
-    // Store the base filename (without suffix) in database for maximum flexibility
-    const finalFilename = req.file.filename;
-    const finalDimensions = dimensions;
-    const finalFileSize = req.file.size;
-
-    // Generate multiple image versions for flexibility
-    try {
-      const galleryResult = await resizeImage(req.file.path, req.file.filename, 'gallery');
-      console.log('Gallery version created:', galleryResult.dimensions);
-    } catch (error) {
-      console.error('Error creating gallery version:', error);
-    }
-
-    try {
-      const backgroundResult = await resizeImage(req.file.path, req.file.filename, 'background');
-      console.log('Background version created:', backgroundResult.dimensions);
-    } catch (error) {
-      console.error('Error creating background version:', error);
-    }
-
-    try {
-      const thumbnailResult = await resizeImage(req.file.path, req.file.filename, 'thumbnail');
-      console.log('Thumbnail version created:', thumbnailResult.dimensions);
-    } catch (error) {
-      console.error('Error creating thumbnail version:', error);
-    }
-
-    // Create image record
-    const imageData = {
-      filename: finalFilename,
-      originalName: req.file.originalname,
+    const filename = `${uploadBaseName(originalname)}.${detected.ext}`;
+    const image = new Image({
+      filename,
+      originalName: originalname,
       description: description || '',
-      alt: alt || req.file.originalname,
-      fileSize: finalFileSize,
-      mimetype: req.file.mimetype,
-      dimensions: {
-        width: finalDimensions.width,
-        height: finalDimensions.height
-      },
-      tags: parsedTags,
-      system: system, // Associate with system
+      alt: alt || originalname,
+      fileSize: buffer.length,
+      mimetype: detected.mimetype,
+      dimensions: { width: detected.width, height: detected.height },
+      tags: parseTags(tags),
+      system,
       uploadedAt: new Date()
-    };
-
-    const image = await Image.create(imageData);
-
-    res.status(201).json({
-      status: 'success',
-      data: {
-        image
-      }
     });
+    await image.validate();
+
+    // The original as sent, then each resized version
+    await fs.promises.mkdir(IMAGE_MEDIA_DIR, { recursive: true });
+    try {
+      await fs.promises.writeFile(path.join(IMAGE_MEDIA_DIR, filename), buffer);
+      for (const config of Object.values(IMAGE_RESIZE_CONFIG)) {
+        await sharp(buffer)
+          .autoOrient()
+          .resize(config.width, config.height, { fit: 'cover', position: 'center' })
+          .toFile(path.join(IMAGE_MEDIA_DIR, imageVersionName(filename, config.suffix)));
+      }
+      await image.save();
+    } catch (error) {
+      await removeImageFiles(filename);
+      throw error;
+    }
+
+    sendItem(res, image, 201);
   }
 );
 
@@ -220,18 +148,8 @@ exports.getAllImages = catchAsync(
       .paginate();
 
     const images = await features.query;
-    const total = systemId
-      ? await Image.countDocuments({ system: systemId })
-      : await Image.countDocuments();
 
-    res.status(200).json({
-      status: 'success',
-      results: images.length,
-      total,
-      data: {
-        images
-      }
-    });
+    sendList(res, images);
   }
 );
 
@@ -244,12 +162,7 @@ exports.getImage = catchAsync(
       return next(new AppError('No image found with that ID', 404));
     }
 
-    res.status(200).json({
-      status: 'success',
-      data: {
-        image
-      }
-    });
+    sendItem(res, image);
   }
 );
 
@@ -286,12 +199,7 @@ exports.updateImage = catchAsync(
       return next(new AppError('No image found with that ID', 404));
     }
 
-    res.status(200).json({
-      status: 'success',
-      data: {
-        image
-      }
-    });
+    sendItem(res, image);
   }
 );
 
@@ -304,16 +212,19 @@ exports.deleteImage = catchAsync(
       return next(new AppError('No image found with that ID', 404));
     }
 
+    // Refused while anything still shows it
+    const users = await findMediaUsers(IMAGE_REFERENCES, image.id);
+    if (users.length) {
+      return next(new AppError(`"${image.originalName}" can't be deleted: it is used by ${users.join('; ')}`, 400));
+    }
+
     // Remove the original and all resized versions from the filesystem
     await removeImageFiles(image.filename);
 
     // Remove from database
     await Image.findByIdAndDelete(req.params.id);
 
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    sendDeleted(res);
   }
 );
 
@@ -380,12 +291,6 @@ exports.searchImages = catchAsync(
       .sort({ uploadedAt: -1 })
       .limit(50);
 
-    res.status(200).json({
-      status: 'success',
-      results: images.length,
-      data: {
-        images
-      }
-    });
+    sendList(res, images);
   }
 );

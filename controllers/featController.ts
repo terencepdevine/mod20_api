@@ -12,6 +12,7 @@ const System = require('../models/systemModel');
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Feat routes are nested under /api/v1/systems/:systemSlug/feats
 
@@ -74,11 +75,7 @@ exports.getAllFeats = catchAsync(async (req: Request, res: Response) => {
 
   const feats = await Feat.find({ system: systemId, ...(categoryId && { category: categoryId }) }).sort('name');
 
-  res.status(200).json({
-    status: 'success',
-    results: feats.length,
-    data: { feats }
-  });
+  sendList(res, feats);
 });
 
 exports.getFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -87,10 +84,7 @@ exports.getFeat = catchAsync(async (req: Request, res: Response, next: NextFunct
   });
   if (!feat) return next(notFound());
 
-  res.status(200).json({
-    status: 'success',
-    data: { feat }
-  });
+  sendItem(res, feat);
 });
 
 exports.createFeat = catchAsync(async (req: Request, res: Response) => {
@@ -103,10 +97,7 @@ exports.createFeat = catchAsync(async (req: Request, res: Response) => {
   // Re-fetch so the response is the populated FeatType shape
   const feat = await Feat.findById(created._id, null, { populateFeatures: true });
 
-  res.status(201).json({
-    status: 'success',
-    data: { feat }
-  });
+  sendItem(res, feat, 201);
 });
 
 exports.updateFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -125,10 +116,7 @@ exports.updateFeat = catchAsync(async (req: Request, res: Response, next: NextFu
   });
   if (!feat) return next(notFound());
 
-  res.status(200).json({
-    status: 'success',
-    data: { feat }
-  });
+  sendItem(res, feat);
 });
 
 exports.deleteFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -146,8 +134,5 @@ exports.deleteFeat = catchAsync(async (req: Request, res: Response, next: NextFu
     Feature.deleteMany({ entity: feat._id, entityType: 'Feat' })
   ]);
 
-  res.status(204).json({
-    status: 'success',
-    data: null
-  });
+  sendDeleted(res);
 });

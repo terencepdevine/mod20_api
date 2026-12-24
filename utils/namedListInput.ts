@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { toSlug } from './slug';
-import { hasRichText } from './richText';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -67,17 +67,12 @@ export const createNamedItemParser = () => {
       ids.add(id);
     }
 
-    if (description !== undefined && typeof description !== 'string') {
-      throw new AppError(`${position} has an invalid description`, 400);
-    }
 
     return {
       id: id as string | undefined,
       name: trimmedName,
-      // Descriptions are rich text; an empty editor ("<p></p>") means none
-      description: hasRichText(description as string | undefined)
-        ? (description as string).trim()
-        : undefined,
+      // Rich text; an empty editor ("<p></p>") means none
+      description: parseRichText(description, `${position} description`),
       order
     };
   };

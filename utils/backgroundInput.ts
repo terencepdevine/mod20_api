@@ -5,6 +5,8 @@ import { parseFeatGrants } from './featGrants';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
+import { assertMediaInSystem } from './mediaRefs';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -65,10 +67,7 @@ export const parseBackgroundInput = async (
     throw new AppError('A background must have a name', 400);
   }
 
-  if (has('introduction')) {
-    if (typeof input.introduction !== 'string') throw new AppError('introduction must be text', 400);
-    changes.$set.introduction = input.introduction;
-  }
+  if (has('introduction')) changes.$set.introduction = parseRichText(input.introduction, 'introduction') ?? '';
 
   // 2024: three listed abilities, 3 points, at most 2 per ability, up to 20
   if (input.abilityScoreIncrease === null) {
@@ -114,6 +113,7 @@ export const parseBackgroundInput = async (
   }
 
   if (has('characterSheets')) changes.$set.characterSheets = parseCharacterSheets(input.characterSheets);
+  await assertMediaInSystem(systemId, changes.$set);
 
   return changes;
 };

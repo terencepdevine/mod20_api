@@ -8,6 +8,7 @@ import { replaceSystemCollection } from '../utils/replaceSystemCollection';
 const Ability = require('../models/abilityModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendList } from '../utils/respond';
 
 const ABBR_MAX_LENGTH = 6;
 
@@ -45,11 +46,7 @@ exports.getAbilities = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const items = await findAbilities(await findSystemId(req));
 
-    res.status(200).json({
-      status: 'success',
-      results: items.length,
-      data: { items }
-    });
+    sendList(res, items);
   }
 );
 
@@ -79,10 +76,6 @@ exports.saveAbilities = catchAsync(
 
     const saved = await findAbilities(systemId);
 
-    res.status(200).json({
-      status: 'success',
-      results: saved.length,
-      data: { items: saved }
-    });
+    sendList(res, saved);
   }
 );

@@ -17,6 +17,7 @@ const Background = require('../models/backgroundModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId],
 // /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
@@ -232,11 +233,7 @@ exports.getFeatures = catchAsync(async (req: Request, res: Response) => {
   const { owner } = await findOwner(req);
   const features = await ownerFeatures(owner);
 
-  res.status(200).json({
-    status: 'success',
-    results: features.length,
-    data: { features }
-  });
+  sendList(res, features);
 });
 
 exports.getFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -245,10 +242,7 @@ exports.getFeature = catchAsync(async (req: Request, res: Response, next: NextFu
   const feature = await Feature.findOne(ownerFilter(owner, req.params.featureId));
   if (!feature) return next(notFound(owner));
 
-  res.status(200).json({
-    status: 'success',
-    data: { feature }
-  });
+  sendItem(res, feature);
 });
 
 exports.createFeature = catchAsync(async (req: Request, res: Response) => {
@@ -276,10 +270,7 @@ exports.createFeature = catchAsync(async (req: Request, res: Response) => {
   // Re-fetch so the response is the populated FeatureType shape
   const feature = await Feature.findById(created._id);
 
-  res.status(201).json({
-    status: 'success',
-    data: { feature }
-  });
+  sendItem(res, feature, 201);
 });
 
 exports.updateFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -302,10 +293,7 @@ exports.updateFeature = catchAsync(async (req: Request, res: Response, next: Nex
   );
   if (!feature) return next(notFound(owner));
 
-  res.status(200).json({
-    status: 'success',
-    data: { feature }
-  });
+  sendItem(res, feature);
 });
 
 exports.deleteFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -318,10 +306,7 @@ exports.deleteFeature = catchAsync(async (req: Request, res: Response, next: Nex
   // Features that improved it no longer improve anything
   await Feature.updateMany({ improves: feature._id }, { $unset: { improves: '' } });
 
-  res.status(204).json({
-    status: 'success',
-    data: null
-  });
+  sendDeleted(res);
 });
 
 /**
@@ -380,9 +365,5 @@ exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
 
   const features = await ownerFeatures(owner);
 
-  res.status(200).json({
-    status: 'success',
-    results: features.length,
-    data: { features }
-  });
+  sendList(res, features);
 });

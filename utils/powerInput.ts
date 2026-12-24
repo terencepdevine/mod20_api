@@ -9,7 +9,9 @@ import {
   TimeUnitKind
 } from '@mod20/types';
 import { OrderedImage, parseOrderedImages } from './mediaInput';
+import { assertMediaInSystem } from './mediaRefs';
 import { findPowerGrantUsers } from './powerGrantRefs';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -241,10 +243,10 @@ const parseComponents = async (raw: unknown, systemId: Types.ObjectId, powerSyst
   });
 };
 
+// Rich text; null or an empty editor removes it
 const optionalRichText = (input: Fields, field: string, changes: PowerChanges) => {
   if (input[field] === undefined) return;
-  if (input[field] !== null && typeof input[field] !== 'string') throw new AppError(`${field} must be text`, 400);
-  const value = typeof input[field] === 'string' ? (input[field] as string).trim() : '';
+  const value = input[field] === null ? undefined : parseRichText(input[field], field);
   if (value) changes.$set[field] = value;
   else changes.$unset[field] = '';
 };
@@ -366,6 +368,7 @@ export const parsePowerInput = async (
   }
 
   if (has('images')) changes.$set.images = parseOrderedImages(input.images);
+  await assertMediaInSystem(systemId, changes.$set);
 
   // Tier text follows the tier: higher tiers for 1 and up, the upgrade for 0
   const tier = (changes.$set.tier as number | undefined) ?? stored?.tier;

@@ -2,6 +2,8 @@ import { Types } from 'mongoose';
 import { DownloadableFileType, PowerCastingInput, PrimaryAbilityMode, ProficiencyGrantInput, RoleHitDie } from '@mod20/types';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
+import { assertMediaInSystem } from './mediaRefs';
+import { parseRichText } from './richText';
 import { parseRoleColumns, RoleColumnSaveData } from './roleColumns';
 import { findColumnReferences } from './columnReferences';
 import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
@@ -151,10 +153,7 @@ export const parseRoleInput = async (
     throw new AppError('A role must have a name', 400);
   }
 
-  if (has('introduction')) {
-    if (typeof input.introduction !== 'string') throw new AppError('introduction must be text', 400);
-    data.introduction = input.introduction;
-  }
+  if (has('introduction')) data.introduction = parseRichText(input.introduction, 'introduction') ?? '';
 
   if (has('hitDie')) {
     if (!ROLE_HIT_DICE.includes(input.hitDie as RoleHitDie)) {
@@ -223,6 +222,7 @@ export const parseRoleInput = async (
   }
 
   if (has('characterSheets')) data.characterSheets = parseCharacterSheets(input.characterSheets);
+  await assertMediaInSystem(systemId, data);
 
   // Options to choose from: "(A) Chain Mail, ... and 4 GP; or (B) 155 GP"
   if (input.startingEquipment === null) {

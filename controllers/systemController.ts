@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
+import { parseSystemInput } from '../utils/systemInput';
 import { ProficiencyGrantInput } from '@mod20/types';
 
 // Models
@@ -31,12 +32,13 @@ import { parseSystemLanguages } from '../utils/languageInput';
 import { replaceSystemCollection } from '../utils/replaceSystemCollection';
 import { LANGUAGE_REFERENCES } from '../utils/systemListRefs';
 import { deleteSystemMedia } from '../utils/mediaFiles';
-import { getPluralLabel, parseSystemLabels } from '../utils/systemLabels';
-import { fitRoleColumns, parseGameplaySettings, renameDistanceUnit } from '../utils/systemGameplay';
+import { getPluralLabel } from '../utils/systemLabels';
+import { fitRoleColumns, renameDistanceUnit } from '../utils/systemGameplay';
 import { assertNothingAboveLevel } from '../utils/levelLimits';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 const factory = require('./handlerFactory');
+import { sendItem, sendDeleted } from '../utils/respond';
 
 // =============================================================================
 // UTILITY FUNCTIONS
@@ -123,48 +125,26 @@ exports.getSystem = catchAsync(async (req: Request, res: Response, next: NextFun
     return next(new AppError('No System found with that Slug', 404));
   }
 
-  res.status(200).json({
-    status: 'success',
-    data: system
-  });
+  sendItem(res, system);
 });
 
-exports.createSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const { gameplay, ...systemData } = req.body;
+exports.createSystem = catchAsync(async (req: Request, res: Response) => {
+  // The id is made here: a new system has no media library yet, so it can't
+  // point at images (any image id fails the check)
+  const systemId = new Types.ObjectId();
+  const { set, gameplay } = await parseSystemInput(req.body, systemId, null);
 
-  // Display names: only labels that are set are stored
-  if (systemData.labels !== undefined) {
-    const labels = parseSystemLabels(systemData.labels);
-    if (labels) systemData.labels = labels;
-    else delete systemData.labels;
-  }
-
-  // Ensure nested sections exist with defaults
-  if (!systemData.introduction) systemData.introduction = {};
-  if (!systemData.gameplay) systemData.gameplay = {};
-  if (!systemData.guide) systemData.guide = {};
-
-  // Max level and proficiency bonus; the hit point ability is seeded below
-  const gameplaySettings = await parseGameplaySettings(gameplay, {});
-
-  // Gameplay settings (with their defaults: 5e coins, feet and pounds, ...)
-  // over anything else sent
-  systemData.gameplay = {
-    ...systemData.gameplay,
-    ...gameplay,
-    ...gameplaySettings,
-    hitPointAbility: null, // seeded with the abilities
-    // Abilities, skills, languages and starting languages are seeded below.
-    // Abilities and skills are edited through their own endpoints,
-    // languages through a system update.
-    abilities: [],
-    skills: [],
-    languages: [],
-    startingLanguages: []
-  };
-
-  // Create the system first
-  const system = await System.create(systemData);
+  const system = await System.create({
+    _id: systemId,
+    ...set,
+    introduction: set.introduction ?? {},
+    guide: {},
+    // Gameplay settings with their defaults (5e coins, feet and pounds, ...).
+    // The hit point ability, abilities, skills, languages and starting
+    // languages are seeded below; abilities and skills are edited through
+    // their own endpoints, languages through a system update.
+    gameplay: { ...gameplay, hitPointAbility: null, abilities: [], skills: [], languages: [], startingLanguages: [] }
+  });
 
   // Seed the system's lists (creature types, sizes, ...) with 5e defaults
   await seedSystemLists(system._id);
@@ -177,23 +157,18 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   await seedLanguages(system._id);
 
   // Seed the 5e Spellcasting power system, its tables fitted to the max level
-  await seedPowerSystems(system._id, gameplaySettings.maxLevel);
+  await seedPowerSystems(system._id, gameplay.maxLevel);
 
   // Read it back: seeding wrote abilities, skills and languages straight to the database,
   // and the find hook populates everything the response needs
   const created = await System.findById(system._id);
 
-  res.status(201).json({
-    status: 'success',
-    data: created
-  });
+  sendItem(res, created, 201);
 });
 
 exports.updateSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const { gameplay, introduction, guide, ...systemUpdates } = req.body;
-
-  // Find the existing system, unpopulated: its gameplay id lists are kept as
-  // they are (abilities and skills are saved through their own endpoints)
+  // The existing system, unpopulated: its gameplay id lists are kept as they
+  // are (abilities and skills are saved through their own endpoints)
   const existingSystem = await System.findOne(
     { slug: req.params.systemSlug },
     null,
@@ -203,61 +178,31 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
     return next(new AppError('No System found with that Slug', 404));
   }
 
-  // Handle introduction updates (merge with existing)
-  if (introduction) {
-    systemUpdates.introduction = {
-      ...existingSystem.introduction?.toObject(),
-      ...introduction
-    };
-  }
-
-  // Handle gameplay updates (will be built up below)
-  if (!systemUpdates.gameplay) systemUpdates.gameplay = {};
-
-  // Preserve existing gameplay fields if not being updated
-  if (existingSystem.gameplay) {
-    systemUpdates.gameplay = {
-      ...existingSystem.gameplay.toObject(),
-      ...systemUpdates.gameplay
-    };
-  }
-
-  // Max level, proficiency bonus and hit point ability. The bonus follows a
-  // max level change unless one is sent.
-  const gameplaySettings = await parseGameplaySettings(gameplay, existingSystem.gameplay ?? {}, existingSystem._id);
+  // Only the SystemInput fields; the gameplay settings merged over the stored
+  // ones (the proficiency bonus follows a max level change unless one is sent)
+  const changes = await parseSystemInput(req.body, existingSystem._id, {
+    introduction: existingSystem.introduction?.toObject(),
+    gameplay: existingSystem.gameplay ?? {}
+  });
+  const gameplaySettings = changes.gameplay;
   // Lowering the max level is refused while anything sits above it
   if (gameplaySettings.maxLevel < (existingSystem.gameplay?.maxLevel ?? gameplaySettings.maxLevel)) {
     await assertNothingAboveLevel(existingSystem._id, gameplaySettings.maxLevel);
   }
-  Object.assign(systemUpdates.gameplay, gameplaySettings);
-
-  // Handle guide updates
-  if (guide) {
-    systemUpdates.guide = {
-      ...existingSystem.guide,
-      ...guide
-    };
-  }
 
   // The whole language list, when sent: saved in the transaction below
   const saveLanguages =
-    gameplay?.languages !== undefined
-      ? await prepareLanguages(gameplay.languages, existingSystem._id, gameplaySettings.startingLanguages)
+    changes.languages !== undefined
+      ? await prepareLanguages(changes.languages, existingSystem._id, gameplaySettings.startingLanguages)
       : null;
 
-  // Display names replace the stored ones; none set removes them
-  if (systemUpdates.labels !== undefined) {
-    const labels = parseSystemLabels(systemUpdates.labels);
-    if (labels) {
-      systemUpdates.labels = labels;
-    } else {
-      delete systemUpdates.labels;
-      systemUpdates.$unset = { labels: '' };
-    }
-  }
-
-  // Manually set updatedAt timestamp
-  systemUpdates.updatedAt = new Date();
+  const gameplayUpdate: Record<string, unknown> = { ...existingSystem.gameplay?.toObject(), ...gameplaySettings };
+  const systemUpdates = {
+    ...changes.set,
+    gameplay: gameplayUpdate,
+    updatedAt: new Date(),
+    ...(changes.unsetLabels && { $unset: { labels: '' } })
+  };
 
   // Update the system. A max level change also fits every role's class table
   // columns to it, in the same transaction.
@@ -269,9 +214,9 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
-      if (saveLanguages) systemUpdates.gameplay.languages = await saveLanguages(session);
+      if (saveLanguages) gameplayUpdate.languages = await saveLanguages(session);
       system = await System.findOneAndUpdate(
-        { slug: req.params.systemSlug },
+        { _id: existingSystem._id },
         systemUpdates,
         { new: true, runValidators: true, session }
       );
@@ -287,10 +232,7 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
     await session.endSession();
   }
 
-  res.status(200).json({
-    status: 'success',
-    data: system
-  });
+  sendItem(res, system);
 });
 
 exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -307,10 +249,7 @@ exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: Next
   await cascadeDeleteSystemData(system._id, system.character);
   await System.deleteOne({ _id: system._id });
 
-  res.status(204).json({
-    status: 'success',
-    data: null
-  });
+  sendDeleted(res);
 });
 
 // =============================================================================
@@ -423,38 +362,22 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     }))
   ];
 
-  res.status(200).json({
-    status: 'success',
-    data: {
-      system: system.name,
-      systemSlug: system.slug,
-      systemId: system.id,
-      navigation
-    }
+  sendItem(res, {
+    system: system.name,
+    systemSlug: system.slug,
+    systemId: system.id,
+    navigation
   });
 });
 
 exports.getSystemCharacter = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const system = await System.findById(req.params.systemId).select(
-    'name id character'
-  );
+  const system = await System.findOne({ slug: req.params.systemSlug }).select('name character');
 
   if (!system) {
-    return next(new AppError('No System found with that ID', 404));
+    return next(new AppError('No System found with that slug', 404));
   }
 
-  res.status(200).json({
-    status: 'success',
-    data: {
-      breadcrumbs: {
-        system: {
-          name: system.name,
-          id: system.id
-        }
-      },
-      character: system.character
-    }
-  });
+  sendItem(res, system.character);
 });
 
 exports.getSystemIntroduction = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -464,8 +387,5 @@ exports.getSystemIntroduction = catchAsync(async (req: Request, res: Response, n
     return next(new AppError('No System found with that Slug', 404));
   }
 
-  res.status(200).json({
-    status: 'success',
-    data: system
-  });
+  sendItem(res, system);
 });

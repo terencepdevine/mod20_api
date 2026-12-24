@@ -10,6 +10,8 @@ import { parseAbilityScoreIncrease } from './abilityScoreIncrease';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { assertSystemListItem } from './systemListRefs';
 import { OrderedImage, parseOrderedImages } from './mediaInput';
+import { assertMediaInSystem } from './mediaRefs';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -226,10 +228,7 @@ export const parseFeatInput = async (
     throw new AppError('A feat must have a category', 400);
   }
 
-  if (has('introduction')) {
-    if (typeof input.introduction !== 'string') throw new AppError('introduction must be text', 400);
-    changes.$set.introduction = input.introduction;
-  }
+  if (has('introduction')) changes.$set.introduction = parseRichText(input.introduction, 'introduction') ?? '';
 
   if (has('repeatable')) {
     if (typeof input.repeatable !== 'boolean') throw new AppError('repeatable must be true or false', 400);
@@ -255,6 +254,7 @@ export const parseFeatInput = async (
   }
 
   if (has('images')) changes.$set.images = parseOrderedImages(input.images);
+  await assertMediaInSystem(system.id, changes.$set);
 
   return changes;
 };

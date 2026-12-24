@@ -1,7 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import { Model, Types } from 'mongoose';
+import mongoose, { ClientSession, Model, Types } from 'mongoose';
 import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { findItemsInUse, ItemReference } from '../utils/systemListRefs';
+import { parseRichText } from '../utils/richText';
+import { sendDeleted, sendItem, sendList } from '../utils/respond';
 
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
@@ -11,11 +13,15 @@ interface SystemScopedOptions<TDoc> {
   name: string;
   // Fields a client may set; everything else in the body is ignored
   fields: readonly string[];
+  // Of those, the rich text ones: cleaned, and removed when null or empty
+  richText?: readonly string[];
   // Checks the picked fields against the system and returns the update to
   // save (it may $unset fields). Throws an AppError when they are invalid.
   parseFields?: (fields: Record<string, unknown>, systemId: Types.ObjectId) => Promise<Record<string, unknown>>;
   // Fields that point at this entity: deleting one still in use is refused
   references?: ItemReference[];
+  // Links a new document from elsewhere, in the same transaction as its create
+  onCreate?: (doc: TDoc & { _id: Types.ObjectId }, session: ClientSession) => Promise<void>;
   // Cleanup of references to a deleted document
   onDelete?: (doc: TDoc & { _id: Types.ObjectId }) => Promise<void>;
 }
@@ -28,15 +34,29 @@ interface SystemScopedOptions<TDoc> {
  */
 export const systemScopedHandlers = <TDoc>(
   EntityModel: Model<TDoc>,
-  { name, fields, parseFields = async (picked) => picked, references, onDelete }: SystemScopedOptions<TDoc>
+  { name, fields, richText = [], parseFields = async (picked) => picked, references, onCreate, onDelete }: SystemScopedOptions<TDoc>
 ) => {
   const label = name.charAt(0).toUpperCase() + name.slice(1);
 
-  const pickFields = (body: Record<string, unknown>, systemId: Types.ObjectId) =>
-    parseFields(
-      Object.fromEntries(Object.entries(body ?? {}).filter(([key]) => fields.includes(key))),
-      systemId
+  const pickFields = async (body: Record<string, unknown>, systemId: Types.ObjectId) => {
+    const picked: Record<string, unknown> = Object.fromEntries(
+      Object.entries(body ?? {}).filter(([key]) => fields.includes(key))
     );
+    const unset: Record<string, ''> = {};
+    for (const field of richText) {
+      if (picked[field] === undefined) continue;
+      const text = picked[field] === null ? undefined : parseRichText(picked[field], field);
+      if (text) {
+        picked[field] = text;
+      } else {
+        delete picked[field];
+        unset[field] = '';
+      }
+    }
+    const { $unset, ...parsed } = await parseFields(picked, systemId);
+    const allUnset = { ...unset, ...($unset as Record<string, ''> | undefined) };
+    return Object.keys(allUnset).length ? { ...parsed, $unset: allUnset } : parsed;
+  };
 
   return {
     getAll: catchAsync(async (req: Request, res: Response) => {
@@ -45,27 +65,33 @@ export const systemScopedHandlers = <TDoc>(
         name: 1
       });
 
-      res.status(200).json({
-        status: 'success',
-        results: docs.length,
-        data: docs
-      });
+      sendList(res, docs);
     }),
 
     getOne: catchAsync(async (req: Request, res: Response, next: NextFunction) => {
       const doc = await EntityModel.findOne(await systemSlugFilter(req));
       if (!doc) return next(new AppError(`No ${label} found with that slug`, 404));
 
-      res.status(200).json({ status: 'success', data: { [name]: doc } });
+      sendItem(res, doc);
     }),
 
     createOne: catchAsync(async (req: Request, res: Response) => {
       const systemId = await findSystemId(req);
       // Nothing to unset on a new document
       const picked = Object.entries(await pickFields(req.body, systemId)).filter(([key]) => key !== '$unset');
-      const doc = await EntityModel.create({ ...Object.fromEntries(picked), system: systemId });
+      const data = { ...Object.fromEntries(picked), system: systemId };
+      let doc: (TDoc & { _id: Types.ObjectId }) | undefined;
+      const session = await mongoose.startSession();
+      try {
+        await session.withTransaction(async () => {
+          [doc] = (await EntityModel.create([data], { session })) as Array<TDoc & { _id: Types.ObjectId }>;
+          if (onCreate) await onCreate(doc, session);
+        });
+      } finally {
+        await session.endSession();
+      }
 
-      res.status(201).json({ status: 'success', data: { [name]: doc } });
+      sendItem(res, doc, 201);
     }),
 
     updateOne: catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -77,7 +103,7 @@ export const systemScopedHandlers = <TDoc>(
       );
       if (!doc) return next(new AppError(`No ${label} found with that slug`, 404));
 
-      res.status(200).json({ status: 'success', data: { [name]: doc } });
+      sendItem(res, doc);
     }),
 
     deleteOne: catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -94,7 +120,7 @@ export const systemScopedHandlers = <TDoc>(
       if (!doc) return next(new AppError(`No ${label} found with that slug`, 404));
       if (onDelete) await onDelete(doc as TDoc & { _id: Types.ObjectId });
 
-      res.status(204).json({ status: 'success', data: null });
+      sendDeleted(res);
     })
   };
 };

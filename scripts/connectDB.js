@@ -4,15 +4,19 @@ const dotenv = require('dotenv');
 /**
  * Connect to the same database the API server uses (config.env).
  * Run scripts from the mod20_api folder: node scripts/<script>.js
+ * A DATABASE already set in the environment wins, and then config.env isn't
+ * read at all (the tests point scripts at their in-memory database this way).
  */
 async function connectDB() {
-  dotenv.config({ path: './config.env' });
+  if (!process.env.DATABASE) dotenv.config({ path: './config.env' });
 
-  if (!process.env.DATABASE || !process.env.DATABASE_PASSWORD) {
-    throw new Error('DATABASE or DATABASE_PASSWORD is not set in config.env');
+  const { DATABASE, DATABASE_PASSWORD } = process.env;
+  if (!DATABASE) throw new Error('DATABASE is not set in config.env');
+  if (DATABASE.includes('<PASSWORD>') && !DATABASE_PASSWORD) {
+    throw new Error('DATABASE_PASSWORD is not set in config.env');
   }
 
-  const DB = process.env.DATABASE.replace('<PASSWORD>', process.env.DATABASE_PASSWORD);
+  const DB = DATABASE.replace('<PASSWORD>', DATABASE_PASSWORD ?? '');
   // Same query behavior as the server (server.ts)
   mongoose.set('strictQuery', true);
   await mongoose.connect(DB);

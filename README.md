@@ -59,6 +59,57 @@ A robust Node.js API server built with Express and TypeScript, providing RESTful
 - **Traits**: Create reusable character features with ordering
 - **Media**: Upload, process, and serve image assets
 
+## Response Shape
+
+Every response has the same shape, typed in `@mod20/types` (`ApiItemResponse<T>`, `ApiListResponse<T>`, `ApiErrorResponse`). Records always carry `id`, never `_id` or `__v`, at every depth, populated or not. Requests use `id` too: a body with `_id` anywhere is a 400 that names where it is.
+
+**One record**: `{ status: 'success', data: record }`
+
+```http
+GET /api/v1/systems/my-system/traits/darkvision
+```
+```json
+{
+  "status": "success",
+  "data": { "id": "665f1c2e9b1e8a0012a4b7c1", "name": "Darkvision", "slug": "darkvision", "description": "<p>You can see in dim light within 60 feet.</p>", "system": "665f1c2e9b1e8a0012a4b6f0", "order": 0 }
+}
+```
+
+**A list**: `{ status: 'success', results, data: record[] }`, where `results` is the number of records
+
+```http
+GET /api/v1/systems/my-system/traits
+```
+```json
+{
+  "status": "success",
+  "results": 2,
+  "data": [
+    { "id": "665f1c2e9b1e8a0012a4b7c1", "name": "Darkvision", "slug": "darkvision" },
+    { "id": "665f1c2e9b1e8a0012a4b7c9", "name": "Fey Ancestry", "slug": "fey-ancestry" }
+  ]
+}
+```
+
+**A delete**: `204 No Content`, with no body
+
+```http
+DELETE /api/v1/systems/my-system/traits/darkvision
+```
+
+**An error**: `{ status, message }`, where `status` is `'fail'` for 4xx and `'error'` for 5xx (outside production, `error` and `stack` add debugging details)
+
+```json
+{
+  "status": "fail",
+  "message": "No Trait found with that slug"
+}
+```
+
+Logging in, signing up and changing a password also send the login token beside the user: `{ status: 'success', token, data: user }`.
+
+The controllers send responses through `utils/respond.ts` (`sendItem`, `sendList`, `sendDeleted`). `tests/responseShape.test.ts` calls every GET route and checks the shape.
+
 ## Build and Development
 
 ### Development Commands
@@ -67,6 +118,9 @@ npm run dev          # Start development server with ts-node
 npm run build        # Compile TypeScript to JavaScript
 npm run watch        # TypeScript watch mode compilation
 npm start           # Run compiled JavaScript server
+npm test            # Build, then run the tests (in-memory MongoDB, no config.env)
+npm run test:watch  # Re-run tests on change
+npm run typecheck   # Type check the app and the tests
 ```
 
 ### Critical Build Requirements

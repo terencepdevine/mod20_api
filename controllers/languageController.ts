@@ -10,6 +10,7 @@ const System = require('../models/systemModel');
 const handlers = systemScopedHandlers<{ system: Types.ObjectId }>(Language, {
   name: 'language',
   fields: ['name', 'description', 'order', 'category'],
+  richText: ['description'],
   // The category is one of the system's language categories; empty removes it
   parseFields: async ({ category, ...fields }, systemId) => {
     if (category === undefined) return fields;
@@ -18,6 +19,15 @@ const handlers = systemScopedHandlers<{ system: Types.ObjectId }>(Language, {
   },
   // A language granted by anything, or in the starting languages, stays
   references: LANGUAGE_REFERENCES,
+  // The system lists its languages in gameplay.languages: a new one joins
+  // it, or the next save of the system form would drop it
+  onCreate: async (language, session) => {
+    await System.updateOne(
+      { _id: language.system },
+      { $addToSet: { 'gameplay.languages': language._id } },
+      { session }
+    );
+  },
   // The system lists its languages in gameplay.languages
   onDelete: async (language) => {
     await System.updateOne(

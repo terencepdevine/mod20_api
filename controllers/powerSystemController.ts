@@ -9,6 +9,7 @@ const PowerSystem = require('../models/powerSystemModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Power system routes are nested under /api/v1/systems/:systemSlug/power-systems
 
@@ -46,18 +47,14 @@ const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined
 exports.getAllPowerSystems = catchAsync(async (req: Request, res: Response) => {
   const powerSystems = await PowerSystem.find({ system: await findSystemId(req) }).sort({ order: 1, name: 1 });
 
-  res.status(200).json({
-    status: 'success',
-    results: powerSystems.length,
-    data: { powerSystems }
-  });
+  sendList(res, powerSystems);
 });
 
 exports.getPowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const powerSystem = await PowerSystem.findOne(powerSystemFilter(await findSystemId(req), req.params.powerSystemSlug));
   if (!powerSystem) return next(notFound());
 
-  res.status(200).json({ status: 'success', data: { powerSystem } });
+  sendItem(res, powerSystem);
 });
 
 exports.createPowerSystem = catchAsync(async (req: Request, res: Response) => {
@@ -67,7 +64,7 @@ exports.createPowerSystem = catchAsync(async (req: Request, res: Response) => {
   await assertNameFree(system.id, changes.name);
   const powerSystem = await PowerSystem.create({ ...changes, system: system.id });
 
-  res.status(201).json({ status: 'success', data: { powerSystem } });
+  sendItem(res, powerSystem, 201);
 });
 
 exports.updatePowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -85,7 +82,7 @@ exports.updatePowerSystem = catchAsync(async (req: Request, res: Response, next:
   const powerSystem = await PowerSystem.findOneAndUpdate(filter, { $set: changes }, { new: true, runValidators: true });
   if (!powerSystem) return next(notFound());
 
-  res.status(200).json({ status: 'success', data: { powerSystem } });
+  sendItem(res, powerSystem);
 });
 
 // Refused while anything belongs to or uses the power system
@@ -101,5 +98,5 @@ exports.deletePowerSystem = catchAsync(async (req: Request, res: Response, next:
 
   await PowerSystem.deleteOne({ _id: powerSystem._id });
 
-  res.status(204).json({ status: 'success', data: null });
+  sendDeleted(res);
 });

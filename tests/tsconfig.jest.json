@@ -1,0 +1,7 @@
+{
+  // How Jest compiles: each file on its own, without type checking (npm run typecheck does that)
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "isolatedModules": true
+  }
+}

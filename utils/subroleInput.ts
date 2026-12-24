@@ -2,6 +2,8 @@ import { Types } from 'mongoose';
 import { DownloadableFileType, PowerCastingInput, ProficiencyGrantInput } from '@mod20/types';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
+import { assertMediaInSystem } from './mediaRefs';
+import { parseRichText } from './richText';
 import { parseCasting } from './castingInput';
 
 const AppError = require('./appError');
@@ -52,10 +54,7 @@ export const parseSubroleInput = async (
     throw new AppError('A subrole must have a name', 400);
   }
 
-  if (has('introduction')) {
-    if (typeof input.introduction !== 'string') throw new AppError('introduction must be text', 400);
-    data.introduction = input.introduction;
-  }
+  if (has('introduction')) data.introduction = parseRichText(input.introduction, 'introduction') ?? '';
 
   // Skills, weapons, armor and tools, from the system's skills and lists
   if (has('proficiencies')) {
@@ -73,6 +72,7 @@ export const parseSubroleInput = async (
   }
 
   if (has('characterSheets')) data.characterSheets = parseCharacterSheets(input.characterSheets);
+  await assertMediaInSystem(systemId, data);
 
   // Power systems the subrole adds; the controller checks the role doesn't
   // already use them
