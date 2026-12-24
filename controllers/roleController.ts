@@ -2,6 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
 import { findSystemId, systemSlugFilter as roleFilter } from '../utils/systemScope';
 import { parseRoleInput } from '../utils/roleInput';
+import { assertNoSharedPowerSystems } from '../utils/castingInput';
+import { prunePowerListsForRole, removeFromPowerLists } from '../utils/powerLists';
 
 const Role = require('../models/roleModel');
 const Feature = require('../models/featureModel');
@@ -14,14 +16,24 @@ const catchAsync = require('../utils/catchAsync');
 // Role routes are nested under /api/v1/systems/:systemSlug/roles
 
 /**
- * Throws a 400 naming them if any of the role's subroles has features below
- * subroleLevel (subrole features start at the level the subrole is chosen)
+ * Throws a 400 naming them if any of the role's subroles has features, or
+ * casting, starting below subroleLevel (a subrole's features and casting
+ * start at the level the subrole is chosen)
  */
 const assertSubroleFeaturesFrom = async (roleId: Types.ObjectId, subroleLevel: number) => {
-  const subroles: Array<{ _id: Types.ObjectId; name: string }> = await Subrole.find({ role: roleId }, 'name', {
-    skipPopulation: true
-  }).lean();
+  const subroles: Array<{ _id: Types.ObjectId; name: string; casting: Array<{ startLevel: number }> }> =
+    await Subrole.find({ role: roleId }, 'name casting.startLevel', { skipPopulation: true }).lean();
   if (!subroles.length) return;
+
+  const earlyCasting = subroles.filter((subrole) => subrole.casting.some((entry) => entry.startLevel < subroleLevel));
+  if (earlyCasting.length) {
+    throw new AppError(
+      `Can't choose the subrole at level ${subroleLevel}: these subroles start casting earlier. ${earlyCasting
+        .map((subrole) => `${subrole.name} (level ${Math.min(...subrole.casting.map((entry) => entry.startLevel))})`)
+        .join('; ')}.`,
+      400
+    );
+  }
 
   const below: Array<{ name: string; level: number; entity: Types.ObjectId }> = await Feature.find(
     { entityType: 'Subrole', entity: { $in: subroles.map((subrole) => subrole._id) }, level: { $lt: subroleLevel } },
@@ -156,6 +168,16 @@ exports.updateRole = catchAsync(
 
     if (data.subroleLevel !== undefined) await assertSubroleFeaturesFrom(stored._id, data.subroleLevel);
 
+    // A power system is cast by the role or by its subroles, not both
+    if (data.casting) {
+      const subroles = await Subrole.find({ role: stored._id }, 'name casting.powerSystem', { skipPopulation: true }).lean();
+      await assertNoSharedPowerSystems(
+        data.casting,
+        subroles,
+        (powerSystem, names) => `${powerSystem} is already cast by the subroles ${names.join(', ')}; remove it there first`
+      );
+    }
+
     // Removed starting equipment is unset, not stored as null
     const { startingEquipment, ...fields } = data;
     const update =
@@ -164,6 +186,9 @@ exports.updateRole = catchAsync(
         : { $set: { ...fields, ...(startingEquipment && { startingEquipment }) } };
     const role = await Role.findOneAndUpdate(filter, update, { new: true, runValidators: true });
     if (!role) return next(new AppError('No Role found with that slug', 404));
+
+    // Power lists only hold roles (and subroles) that cast with the power's system
+    if (data.casting) await prunePowerListsForRole(stored._id, { casting: data.casting });
 
     res.status(200).json({
       status: 'success',
@@ -184,7 +209,8 @@ exports.deleteRole = catchAsync(
     await Promise.all([
       Feature.deleteMany({ entity: role._id, entityType: 'Role' }),
       Feature.deleteMany({ entity: { $in: subroleIds }, entityType: 'Subrole' }),
-      Subrole.deleteMany({ role: role._id })
+      Subrole.deleteMany({ role: role._id }),
+      removeFromPowerLists({ roleIds: [role._id], subroleIds })
     ]);
 
     // Remove the role from the SystemCharacter's roles array

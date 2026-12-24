@@ -4,6 +4,7 @@ import { FeatChanges, FeatSystemContext, parseFeatInput } from '../utils/featInp
 import { FEAT_REFERENCES, findItemsInUse } from '../utils/systemListRefs';
 import { findSystemId } from '../utils/systemScope';
 import { toSlug } from '../utils/slug';
+import { isHexId } from '../utils/objectId';
 
 const Feat = require('../models/featModel');
 const Feature = require('../models/featureModel');
@@ -63,7 +64,7 @@ exports.getAllFeats = catchAsync(async (req: Request, res: Response) => {
       {
         system: systemId,
         kind: 'feat-categories',
-        ...(Types.ObjectId.isValid(category) ? { _id: category } : { slug: category })
+        ...(isHexId(category) ? { _id: category } : { slug: category })
       },
       '_id'
     );

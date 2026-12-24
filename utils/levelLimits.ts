@@ -8,6 +8,7 @@ const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
 const Trait = require('../models/traitModel');
 const AppError = require('./appError');
+import { findPowerGrantUsers } from './powerGrantRefs';
 
 /**
  * Something in a system that is gained at a level, so it must stay within the
@@ -149,6 +150,44 @@ const ROLE_SUBROLE_LEVELS: LevelUsage = {
   }
 };
 
+/**
+ * Casting that starts above maxLevel on roles or subroles of a system:
+ * "Wizard (level 1)", "Fighter: Eldritch Knight (level 3)"
+ */
+const castingStartLevels = (Model: typeof Role, label: string, withRole: boolean): LevelUsage => ({
+  label,
+  findAbove: async (systemId, maxLevel) => {
+    const docs: Array<{ name: string; role?: Types.ObjectId; casting: Array<{ startLevel: number }> }> = await Model.find(
+      { system: systemId, 'casting.startLevel': { $gt: maxLevel } },
+      'name role casting.startLevel',
+      { skipPopulation: true }
+    )
+      .sort({ name: 1 })
+      .lean();
+    if (!docs.length) return [];
+    const roleName = withRole
+      ? nameById(
+          await Role.find({ _id: { $in: docs.map((doc) => doc.role) } }, 'name', { skipPopulation: true }).lean()
+        )
+      : null;
+    return docs.map((doc) => {
+      const level = Math.max(...doc.casting.map((entry) => entry.startLevel));
+      const name = roleName && doc.role ? `${roleName(doc.role)}: ${doc.name}` : doc.name;
+      return `${name} (level ${level})`;
+    });
+  }
+});
+
+// Granted powers gained above maxLevel (Domain Spells at level 9)
+const POWER_GRANT_LEVELS: LevelUsage = {
+  label: 'Granted powers',
+  findAbove: (systemId, maxLevel) =>
+    findPowerGrantUsers({ 'powers.minLevel': { $gt: maxLevel } }, { system: systemId })
+};
+
+const ROLE_CASTING = castingStartLevels(Role, 'Role casting', false);
+const SUBROLE_CASTING = castingStartLevels(Subrole, 'Subrole casting', true);
+
 // Choice options of role, subrole, feat and background features
 const FEATURE_CHOICE_OPTIONS: LevelUsage = {
   label: 'Feature choice options',
@@ -203,6 +242,9 @@ const FEAT_PREREQUISITE_LEVELS: LevelUsage = {
  */
 const LEVEL_USAGES: LevelUsage[] = [
   ROLE_SUBROLE_LEVELS,
+  ROLE_CASTING,
+  SUBROLE_CASTING,
+  POWER_GRANT_LEVELS,
   ROLE_FEATURES,
   SUBROLE_FEATURES,
   FEATURE_CHOICE_OPTIONS,

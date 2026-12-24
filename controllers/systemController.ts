@@ -18,11 +18,15 @@ const Track = require('../models/trackModel');
 const Equipment = require('../models/equipmentModel');
 const Feat = require('../models/featModel');
 const Background = require('../models/backgroundModel');
+const PowerSystem = require('../models/powerSystemModel');
+const Power = require('../models/powerModel');
 
 // Utils
 import { seedSystemLists } from '../utils/seedSystemLists';
 import { seedAbilitiesAndSkills } from '../utils/seedAbilitiesAndSkills';
 import { seedLanguages } from '../utils/seedLanguages';
+import { seedPowerSystems } from '../utils/seedPowerSystems';
+import { fitPowerSystemTables } from '../utils/powerSystemInput';
 import { parseSystemLanguages } from '../utils/languageInput';
 import { replaceSystemCollection } from '../utils/replaceSystemCollection';
 import { LANGUAGE_REFERENCES } from '../utils/systemListRefs';
@@ -98,6 +102,8 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
     // Feat and background features go with the system's features above
     Feat.deleteMany({ system: systemId }),
     Background.deleteMany({ system: systemId }),
+    PowerSystem.deleteMany({ system: systemId }),
+    Power.deleteMany({ system: systemId }),
     // Image and Pdf records plus their files on disk
     deleteSystemMedia(systemId),
     characterId ? SystemCharacter.deleteOne({ _id: characterId }) : Promise.resolve()
@@ -169,6 +175,9 @@ exports.createSystem = catchAsync(async (req: Request, res: Response, next: Next
   // Seed the 2024 languages in their categories (after the lists) and the
   // starting languages
   await seedLanguages(system._id);
+
+  // Seed the 5e Spellcasting power system, its tables fitted to the max level
+  await seedPowerSystems(system._id, gameplaySettings.maxLevel);
 
   // Read it back: seeding wrote abilities, skills and languages straight to the database,
   // and the find hook populates everything the response needs
@@ -268,6 +277,7 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
       );
       if (maxLevelChanged) {
         await fitRoleColumns(existingSystem._id, gameplaySettings.maxLevel, session);
+        await fitPowerSystemTables(existingSystem._id, gameplaySettings.maxLevel, session);
       }
       if (oldDistanceUnit && oldDistanceUnit !== newDistanceUnit) {
         await renameDistanceUnit(existingSystem._id, oldDistanceUnit, newDistanceUnit, session);
@@ -357,6 +367,15 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     .sort({ name: 1 })
     .lean();
 
+  // Power systems, in display order, each its own section named by its
+  // powers ("Spells", "Programs") and leading to their index
+  const powerSystems: Array<{ slug: string; labels: { power: { plural: string } } }> = await PowerSystem.find(
+    { system: system._id },
+    'slug labels.power'
+  )
+    .sort({ order: 1, name: 1 })
+    .lean();
+
   const navigation = [
     {
       name: 'Introduction',
@@ -396,7 +415,12 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
       name: getPluralLabel(system.labels, 'feat'),
       slug: 'feats',
       children: []
-    }
+    },
+    ...powerSystems.map((powerSystem) => ({
+      name: powerSystem.labels.power.plural,
+      slug: `powers/${powerSystem.slug}`,
+      children: []
+    }))
   ];
 
   res.status(200).json({

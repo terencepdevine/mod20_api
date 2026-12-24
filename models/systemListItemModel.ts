@@ -1,6 +1,6 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
-import { SystemListKind } from '@mod20/types';
-import { SYSTEM_LIST_KINDS } from '../utils/systemListKinds';
+import { SystemListKind, TimeUnitKind } from '@mod20/types';
+import { SYSTEM_LIST_KINDS, TIME_UNIT_KINDS } from '../utils/systemListKinds';
 
 const setSlug = require('../utils/setSlug');
 
@@ -13,6 +13,7 @@ export interface SystemListItemDocument {
   kind: SystemListKind;
   system: Types.ObjectId;
   isDefault?: boolean;
+  timeKind?: TimeUnitKind;
   group?: Types.ObjectId;
   weaponCategory?: Types.ObjectId;
   armorCategory?: Types.ObjectId;
@@ -75,6 +76,12 @@ const systemListItemSchema = new Schema<SystemListItemDocument>(
     armorCategory: {
       type: Schema.Types.ObjectId,
       ref: 'SystemListItem'
+    },
+    // time-units only: an action type, a reaction or a length of time
+    // (checked by the list controller)
+    timeKind: {
+      type: String,
+      enum: TIME_UNIT_KINDS
     }
   },
   {

@@ -1,5 +1,6 @@
 import mongoose, { Types } from 'mongoose';
 import { SystemListKind } from '@mod20/types';
+import { powerGrantReferences } from './powerGrantRefs';
 
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('./appError');
@@ -95,12 +96,14 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     { modelName: 'Equipment', path: 'weapon.damage.damageType', usedBy: 'weapons' },
     { modelName: 'Race', path: 'resistances.damageType', usedBy: 'race resistances' },
     { modelName: 'Race', path: 'immunities.damageType', usedBy: 'race immunities' },
-    { modelName: 'Race', path: 'vulnerabilities.damageType', usedBy: 'race vulnerabilities' }
+    { modelName: 'Race', path: 'vulnerabilities.damageType', usedBy: 'race vulnerabilities' },
+    { modelName: 'Power', path: 'damageTypes', usedBy: 'powers' }
   ],
   conditions: [
     { modelName: 'Race', path: 'conditionAdvantages.condition', usedBy: 'race condition advantages' },
     { modelName: 'Race', path: 'conditionImmunities.condition', usedBy: 'race condition immunities' },
-    { modelName: 'Track', path: 'thresholds.conditions', usedBy: 'track thresholds' }
+    { modelName: 'Track', path: 'thresholds.conditions', usedBy: 'track thresholds' },
+    { modelName: 'Power', path: 'conditions', usedBy: 'powers' }
   ],
   'weapon-categories': [
     { modelName: 'SystemListItem', path: 'weaponCategory', usedBy: 'weapon proficiencies' },
@@ -124,14 +127,23 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     FEAT_PREREQUISITE_PROFICIENCIES,
     { modelName: 'Equipment', path: 'tool.proficiency', usedBy: 'tools' }
   ],
-  'gear-categories': [{ modelName: 'Equipment', path: 'gear.category', usedBy: 'gear' }],
+  'gear-categories': [
+    { modelName: 'Equipment', path: 'gear.category', usedBy: 'gear' },
+    { modelName: 'Role', path: 'casting.focus', usedBy: 'roles (casting focus)' },
+    { modelName: 'Subrole', path: 'casting.focus', usedBy: 'subroles (casting focus)' }
+  ],
   'feat-categories': [
     { modelName: 'Feat', path: 'category', usedBy: 'feats' },
     { modelName: 'Feature', path: 'featGrants.categories', usedBy: 'features (feat grants)' },
     { modelName: 'Race', path: 'traits.featGrants.categories', usedBy: 'race traits (feat grants)' },
     { modelName: 'Background', path: 'featGrants.categories', usedBy: 'backgrounds (feat grants)' }
   ],
-  'language-categories': [{ modelName: 'Language', path: 'category', usedBy: 'languages' }, ...PROFICIENCY_GRANT_GROUPS]
+  'language-categories': [{ modelName: 'Language', path: 'category', usedBy: 'languages' }, ...PROFICIENCY_GRANT_GROUPS],
+  'time-units': [
+    { modelName: 'Power', path: 'castingTime.unit', usedBy: 'powers (casting time)' },
+    { modelName: 'Power', path: 'duration.unit', usedBy: 'powers (duration)' }
+  ],
+  'area-shapes': [{ modelName: 'Power', path: 'area.shape', usedBy: 'powers (area)' }]
 };
 
 /**
@@ -190,7 +202,20 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Feat', path: 'prerequisites.abilityScores.abilities', usedBy: 'feats (prerequisites)' },
   { modelName: 'Background', path: 'abilityScoreIncrease.abilities', usedBy: 'backgrounds (ability score increases)' },
   { modelName: 'Equipment', path: 'tool.ability', usedBy: 'tools' },
-  { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' }
+  { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
+  // Casting abilities, and ability modifier amounts of tier 0 and prepared counts
+  { modelName: 'Role', path: 'casting.ability', usedBy: 'roles (casting)' },
+  { modelName: 'Role', path: 'casting.tierZero.ability', usedBy: 'roles (casting)' },
+  { modelName: 'Role', path: 'casting.prepared.ability', usedBy: 'roles (casting)' },
+  { modelName: 'Subrole', path: 'casting.ability', usedBy: 'subroles (casting)' },
+  { modelName: 'Subrole', path: 'casting.tierZero.ability', usedBy: 'subroles (casting)' },
+  { modelName: 'Subrole', path: 'casting.prepared.ability', usedBy: 'subroles (casting)' },
+  { modelName: 'Power', path: 'savingThrow', usedBy: 'powers (saving throws)' },
+  // Power grants: choice counts and their own casting
+  ...powerGrantReferences('count.ability'),
+  ...powerGrantReferences('casting.ability'),
+  ...powerGrantReferences('casting.uses.amount.ability'),
+  ...powerGrantReferences('casting.uses.shortRestRegain.ability')
 ];
 
 /**

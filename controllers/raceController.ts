@@ -13,6 +13,7 @@ import { assertSystemListItem, assertSystemListItems, findSystemListItemId } fro
 import { parseCharacterSheets, parseOrderedImages } from '../utils/mediaInput';
 import { parseProficiencyGrants } from '../utils/proficiencyGrants';
 import { parseFeatGrants } from '../utils/featGrants';
+import { parsePowerGrants, StoredPowerGrant } from '../utils/powerGrants';
 import { hasRichText } from '../utils/richText';
 import { findMovementProblem } from '../utils/raceMovement';
 
@@ -83,7 +84,7 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
     }
   };
 
-  const lineages = raw.map((entry: unknown, lineageIndex: number) => {
+  const lineages = await Promise.all(raw.map(async (entry: unknown, lineageIndex: number) => {
     const { id, name, description, options } = (entry ?? {}) as Record<string, unknown>;
     const lineageLabel = `Lineage ${lineageIndex + 1}`;
     const lineageName = requireText(name, 80, `${lineageLabel} needs a name`);
@@ -91,21 +92,33 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
     if (!Array.isArray(options) || options.length < 2 || options.length > MAX_LINEAGE_OPTIONS) {
       throw new AppError(`"${lineageName}" needs 2 to ${MAX_LINEAGE_OPTIONS} options to choose from`, 400);
     }
-    const parsedOptions = options.map((option: unknown, optionIndex: number) => {
+    const parsedOptions = await Promise.all(options.map(async (option: unknown, optionIndex: number) => {
       const fields = (option ?? {}) as Record<string, unknown>;
       const optionLabel = `"${lineageName}" option ${optionIndex + 1}`;
       const optionName = requireText(fields.name, 80, `${optionLabel} needs a name`);
       if (!Array.isArray(fields.levels)) throw new AppError(`${optionLabel}: levels must be a list`, 400);
 
-      const levels = fields.levels
-        .map((entry: unknown) => {
-          const { level, text } = (entry ?? {}) as Record<string, unknown>;
-          if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
-            throw new AppError(`"${optionName}": each level must be a whole number from 1 to ${maxLevel}`, 400);
-          }
-          return { level: level as number, text: requireText(text, 1000, `"${optionName}" level ${level} needs text`) };
-        })
-        .sort((a, b) => a.level - b.level);
+      // Each level's text, and the powers it grants (no class table columns to count)
+      const levels = (
+        await Promise.all(
+          fields.levels.map(async (entry: unknown) => {
+            const { level, text, powerGrants } = (entry ?? {}) as Record<string, unknown>;
+            if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+              throw new AppError(`"${optionName}": each level must be a whole number from 1 to ${maxLevel}`, 400);
+            }
+            return {
+              level: level as number,
+              text: requireText(text, 1000, `"${optionName}" level ${level} needs text`),
+              powerGrants: await parsePowerGrants(powerGrants, {
+                systemId,
+                columnIds: [],
+                label: `"${optionName}" level ${level}`,
+                maxLevel
+              })
+            };
+          })
+        )
+      ).sort((a, b) => a.level - b.level);
       if (new Set(levels.map((entry) => entry.level)).size !== levels.length) {
         throw new AppError(`"${optionName}": each level can appear only once`, 400);
       }
@@ -117,7 +130,7 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
         ...(optionDescription && { description: optionDescription }),
         levels
       };
-    });
+    }));
     distinct(parsedOptions.map((option) => option.name), `"${lineageName}" has two options with the same name`);
 
     // Rich text; an empty editor means no description
@@ -128,7 +141,7 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
       ...(hasRichText(lineageDescription) && { description: lineageDescription }),
       options: parsedOptions
     };
-  });
+  }));
   distinct(lineages.map((lineage) => lineage.name), 'Two lineages have the same name');
 
   return lineages;
@@ -142,7 +155,7 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
 const parseRaceTraits = async (
   raw: unknown,
   systemId: Types.ObjectId
-): Promise<RaceTraitInput[]> => {
+): Promise<Array<Omit<RaceTraitInput, 'powerGrants'> & { powerGrants: StoredPowerGrant[] }>> => {
   if (!Array.isArray(raw)) throw new AppError('traits must be a list', 400);
 
   const maxLevel = await findMaxLevel(systemId);
@@ -181,9 +194,18 @@ const parseRaceTraits = async (
 
   // Proficiency grants (options from this system, for each grant's category)
   // and feat grants (no class table columns to count)
+  const parsed: Array<(typeof links)[number] & { powerGrants: StoredPowerGrant[] }> = [];
   for (const [index, link] of links.entries()) {
     link.proficiencies = await parseProficiencyGrants(link.proficiencies, systemId, `Trait ${index + 1}`);
     link.featGrants = await parseFeatGrants(link.featGrants, systemId, `Trait ${index + 1}`);
+    // Powers the trait grants on this race (no class table columns to count)
+    const powerGrants = await parsePowerGrants((raw[index] as Partial<RaceTraitInput> | null)?.powerGrants, {
+      systemId,
+      columnIds: [],
+      label: `Trait ${index + 1}`,
+      maxLevel
+    });
+    parsed.push({ ...link, powerGrants });
   }
 
   const ids = links.map((link) => link.trait);
@@ -192,7 +214,7 @@ const parseRaceTraits = async (
     throw new AppError("Traits must be distinct traits from this system", 400);
   }
 
-  return links;
+  return parsed;
 };
 
 // Notes on a race's senses and defenses are short plain text

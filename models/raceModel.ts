@@ -1,6 +1,8 @@
 import mongoose, { Schema, Types } from 'mongoose';
 import { ProficiencyGrant, RaceFields, RaceLineageLevel, RaceSenseLink, RaceTraitLink, TraitUsesAmount } from '@mod20/types';
 import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
+import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchema';
+import { StoredPowerGrant } from '../utils/powerGrants';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { findMovementProblem } from '../utils/raceMovement';
 
@@ -140,6 +142,8 @@ const raceTraitSchema = new Schema(
 addProficiencyGrants(raceTraitSchema, 'proficiencies');
 // Feats the trait grants on this race (Human: Versatile), checked by parseFeatGrants
 raceTraitSchema.add({ featGrants: { type: [featGrantSchema], default: [] } });
+// Powers the trait grants on this race (PowerGrant), checked by parsePowerGrants
+raceTraitSchema.add({ powerGrants: { type: [powerGrantSchema], default: [] } });
 
 // A titled lore section (RaceLoreSectionType in @mod20/types). Keeps its _id,
 // sent as `id`, so a section stays the same section across edits.
@@ -182,7 +186,10 @@ const raceLineageOptionSchema = new Schema(
         new Schema(
           {
             level: { type: Number, required: true, min: 1 },
-            text: { type: String, required: true, trim: true, maxlength: 1000 }
+            text: { type: String, required: true, trim: true, maxlength: 1000 },
+            // The powers the level grants, when they are real powers (Drow:
+            // Faerie Fire at 3)
+            powerGrants: { type: [powerGrantSchema], default: [] }
           },
           { _id: false }
         )
@@ -213,6 +220,7 @@ interface RaceDocument extends RaceFields {
       trait: Types.ObjectId;
       proficiencies: ProficiencyGrant<Types.ObjectId>[];
       featGrants: Array<{ type: 'fixed' | 'choice'; feats?: Types.ObjectId[]; categories?: Types.ObjectId[] }>;
+      powerGrants: StoredPowerGrant[];
     }
   >;
   senses: Array<RaceSenseLink & { sense: Types.ObjectId }>; // SystemListItems of kind 'sense-types'
@@ -459,6 +467,8 @@ raceSchema.pre(/^find/, function(this: any, next: () => void) {
     options: { skipPopulation: true }
   })
     .populate(featGrantPopulates('traits.featGrants'))
+    .populate(powerGrantPopulates('traits.powerGrants'))
+    .populate(powerGrantPopulates('lineages.options.levels.powerGrants'))
     .populate({ path: 'parentRace', select: 'name slug', options: summaryOptions })
     // parentRace is selected so the virtual can match subraces to this race
     .populate({ path: 'subraces', select: 'name slug parentRace', options: summaryOptions });

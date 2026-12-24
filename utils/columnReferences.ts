@@ -32,6 +32,7 @@ interface FeatureUsingColumns {
   choices?: Array<{ name: string; count: Amount }>;
   weaponMastery?: { count: Amount };
   featGrants?: Array<{ count?: Amount }>;
+  powerGrants?: Array<{ count?: Amount; casting?: { uses?: { amount: Amount; shortRestRegain?: Amount } } }>;
 }
 
 /**
@@ -128,6 +129,67 @@ const FEATURE_FEAT_GRANT_COUNTS: ColumnReference = {
   }
 };
 
+// Power grant counts and their own casting uses that are a column, on role
+// and subrole features
+const FEATURE_POWER_GRANT_COUNTS: ColumnReference = {
+  usedBy: 'power grant counts',
+  find: async (roleId, columnIds) => {
+    const features = await findRoleFeatures(
+      roleId,
+      {
+        $or: [
+          { 'powerGrants.count.column': { $in: columnIds } },
+          { 'powerGrants.casting.uses.amount.column': { $in: columnIds } },
+          { 'powerGrants.casting.uses.shortRestRegain.column': { $in: columnIds } }
+        ]
+      },
+      'powerGrants'
+    );
+
+    return features.flatMap((feature) => [
+      ...new Set(
+        (feature.powerGrants ?? [])
+          .flatMap((grant) => [grant.count, grant.casting?.uses?.amount, grant.casting?.uses?.shortRestRegain])
+          .filter((amount): amount is Amount => amount?.type === 'column' && !!amount.column)
+          .map((amount) => amount.column!.toString())
+      )
+    ].map((column) => ({ column, name: feature.label })));
+  }
+};
+
+// Casting tier 0 and prepared counts that are a column, on the role and its
+// subroles ("Wizard: Spellcasting", "Eldritch Knight: Spellcasting")
+const CASTING_COUNTS: ColumnReference = {
+  usedBy: 'casting counts',
+  find: async (roleId, columnIds) => {
+    const Role = require('../models/roleModel');
+    const PowerSystem = require('../models/powerSystemModel');
+    const filter = { $or: [{ 'casting.tierZero.column': { $in: columnIds } }, { 'casting.prepared.column': { $in: columnIds } }] };
+    type Owner = { name: string; casting: Array<{ powerSystem: Types.ObjectId; tierZero?: Amount; prepared: Amount }> };
+    const [role, subroles]: [Owner | null, Owner[]] = await Promise.all([
+      Role.findOne({ _id: roleId, ...filter }, 'name casting', { skipPopulation: true }).lean(),
+      Subrole.find({ role: roleId, ...filter }, 'name casting', { skipPopulation: true }).lean()
+    ]);
+    const owners = [...(role ? [role] : []), ...subroles];
+    const powerSystemName = new Map<string, string>(
+      (await PowerSystem.find({ _id: { $in: owners.flatMap((owner) => owner.casting.map((entry) => entry.powerSystem)) } }, 'name').lean()).map(
+        (doc: { _id: Types.ObjectId; name: string }) => [doc._id.toString(), doc.name]
+      )
+    );
+    return owners.flatMap((owner) =>
+      owner.casting.flatMap((entry) =>
+        [
+          ...new Set(
+            [entry.tierZero, entry.prepared]
+              .filter((amount): amount is Amount => amount?.type === 'column' && !!amount.column)
+              .map((amount) => amount.column!.toString())
+          )
+        ].map((column) => ({ column, name: `${owner.name}: ${powerSystemName.get(entry.powerSystem.toString()) ?? 'Casting'}` }))
+      )
+    );
+  }
+};
+
 /**
  * Every field that can store a role column id. Removing a column that one of
  * these still uses is refused.
@@ -136,7 +198,9 @@ export const COLUMN_REFERENCES: ColumnReference[] = [
   FEATURE_USES,
   FEATURE_CHOICE_COUNTS,
   FEATURE_WEAPON_MASTERY_COUNTS,
-  FEATURE_FEAT_GRANT_COUNTS
+  FEATURE_FEAT_GRANT_COUNTS,
+  FEATURE_POWER_GRANT_COUNTS,
+  CASTING_COUNTS
 ];
 
 /**

@@ -1,0 +1,207 @@
+import { Types } from 'mongoose';
+import {
+  PowerCastingChange,
+  PowerCastingInput,
+  PowerCastingRitual,
+  PowerSystemLabels,
+  PowerSystemRules
+} from '@mod20/types';
+import { parseScalingAmount } from './scalingAmount';
+
+const AppError = require('./appError');
+
+export const CASTING_CHANGE_WHEN: readonly PowerCastingChange['when'][] = ['shortRest', 'longRest', 'levelUp'];
+export const CASTING_RITUALS: readonly PowerCastingRitual[] = ['none', 'prepared', 'book'];
+export const CASTING_CHANGE_COUNT_MAX = 999;
+
+export interface ParseCastingOptions {
+  systemId: Types.ObjectId;
+  // The owning role's class table columns: column amounts can count them
+  columnIds: string[];
+  // Prefixes messages: "Role", "Subrole"
+  label: string;
+  maxLevel: number; // The system's: startLevel is at most this
+  minLevel?: number; // A subrole's: its role's subroleLevel
+}
+
+interface PowerSystemRulesDoc {
+  _id: Types.ObjectId;
+  name: string;
+  labels: PowerSystemLabels;
+  rules: PowerSystemRules;
+  resourceTables: Array<{ _id: Types.ObjectId; name: string }>;
+}
+
+type Fields = Record<string, unknown>;
+
+const isId = (value: unknown): value is string => typeof value === 'string' && Types.ObjectId.isValid(value);
+
+const asObject = (raw: unknown, label: string): Fields => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
+  return raw as Fields;
+};
+
+/**
+ * Validates a role's or subrole's casting (PowerCastingInput[]) and returns
+ * it ready to store. Each entry uses a different power system of the game
+ * system, with:
+ * - ability: one of the system's abilities
+ * - startLevel: a whole number from minLevel (1, or a subrole's level) to maxLevel
+ * - resourceTable: one of that power system's tables
+ * - tierZero: an amount (see parseScalingAmount), only when the power system
+ *   has a tier 0; prepared: an amount
+ * - changePrepared: { when: shortRest | longRest | levelUp, count: "any" or 1 to 999 }
+ * - ritual: "none", or "prepared" / "book" when the power system has rituals
+ *   ("book" also needs books)
+ * - focus: distinct gear-categories items, only when it has focuses
+ * - book: true only when it has books
+ * - description: rich text
+ */
+export const parseCasting = async (
+  raw: unknown,
+  { systemId, columnIds, label, maxLevel, minLevel = 1 }: ParseCastingOptions
+): Promise<PowerCastingInput[]> => {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new AppError(`${label}: casting must be a list`, 400);
+  if (!raw.length) return [];
+
+  const PowerSystem = require('../models/powerSystemModel');
+  const Ability = require('../models/abilityModel');
+  const SystemListItem = require('../models/systemListItemModel');
+  const powerSystems: PowerSystemRulesDoc[] = await PowerSystem.find(
+    { system: systemId },
+    'name labels rules resourceTables._id resourceTables.name'
+  ).lean();
+  const seen = new Set<string>();
+
+  const casting: PowerCastingInput[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const input = asObject(entry, `${label}: casting ${index + 1}`);
+    const powerSystem = powerSystems.find((doc) => isId(input.powerSystem) && doc._id.equals(input.powerSystem));
+    if (!powerSystem) throw new AppError(`${label}: casting ${index + 1}: powerSystem must be one of this system's power systems`, 400);
+    const at = `${label}: ${powerSystem.name}`;
+    if (seen.has(powerSystem._id.toString())) throw new AppError(`${at} is listed twice`, 400);
+    seen.add(powerSystem._id.toString());
+    const { rules, labels } = powerSystem;
+
+    if (!isId(input.ability) || !(await Ability.exists({ _id: input.ability, system: systemId }))) {
+      throw new AppError(`${at}: ability must be one of this system's abilities`, 400);
+    }
+    const startLevel = input.startLevel;
+    if (!Number.isInteger(startLevel) || (startLevel as number) < minLevel || (startLevel as number) > maxLevel) {
+      throw new AppError(`${at}: startLevel must be a whole number from ${minLevel} to ${maxLevel}`, 400);
+    }
+    if (!isId(input.resourceTable) || !powerSystem.resourceTables.some((table) => table._id.equals(input.resourceTable as string))) {
+      throw new AppError(`${at}: resourceTable must be one of ${powerSystem.name}'s resource tables`, 400);
+    }
+
+    let tierZero;
+    if (input.tierZero !== undefined && input.tierZero !== null) {
+      if (!labels.tierZero) throw new AppError(`${at}: ${powerSystem.name} has no tier 0`, 400);
+      tierZero = await parseScalingAmount(input.tierZero, { systemId, columnIds, label: `${at}: ${labels.tierZero}` });
+    }
+    const prepared = await parseScalingAmount(input.prepared, { systemId, columnIds, label: `${at}: ${labels.prepared}` });
+
+    const change = asObject(input.changePrepared, `${at}: changePrepared`);
+    if (!CASTING_CHANGE_WHEN.includes(change.when as PowerCastingChange['when'])) {
+      throw new AppError(`${at}: changePrepared.when must be shortRest, longRest or levelUp`, 400);
+    }
+    const count = change.count;
+    if (count !== 'any' && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > CASTING_CHANGE_COUNT_MAX)) {
+      throw new AppError(`${at}: changePrepared.count must be "any" or a whole number from 1 to ${CASTING_CHANGE_COUNT_MAX}`, 400);
+    }
+
+    const ritual = (input.ritual ?? 'none') as PowerCastingRitual;
+    if (!CASTING_RITUALS.includes(ritual)) throw new AppError(`${at}: ritual must be none, prepared or book`, 400);
+    if (ritual !== 'none' && !rules.ritual.enabled) {
+      throw new AppError(`${at}: ${powerSystem.name} has no ${rules.ritual.label.toLowerCase()}s`, 400);
+    }
+    if (ritual === 'book' && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
+
+    const focus = input.focus ?? [];
+    if (!Array.isArray(focus) || !focus.every(isId) || new Set(focus).size !== focus.length) {
+      throw new AppError(`${at}: focus must be a list of distinct gear category ids`, 400);
+    }
+    if (focus.length) {
+      if (!rules.focus.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.focus}`, 400);
+      const found = await SystemListItem.countDocuments({ _id: { $in: focus }, system: systemId, kind: 'gear-categories' });
+      if (found !== focus.length) throw new AppError(`${at}: focus must be this system's gear categories`, 400);
+    }
+
+    const book = input.book ?? false;
+    if (typeof book !== 'boolean') throw new AppError(`${at}: book must be true or false`, 400);
+    if (book && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
+
+    if (input.description !== undefined && input.description !== null && typeof input.description !== 'string') {
+      throw new AppError(`${at}: description must be text`, 400);
+    }
+    const description = typeof input.description === 'string' ? input.description.trim() : '';
+
+    casting.push({
+      powerSystem: powerSystem._id.toString(),
+      ability: input.ability as string,
+      startLevel: startLevel as number,
+      resourceTable: input.resourceTable as string,
+      ...(tierZero && { tierZero }),
+      prepared,
+      changePrepared: { when: change.when as PowerCastingChange['when'], count: count as PowerCastingChange['count'] },
+      ritual,
+      focus: focus as string[],
+      book,
+      ...(description && { description })
+    });
+  }
+  return casting;
+};
+
+/**
+ * Throws a 400 when a subrole casts with a power system its role already
+ * uses (it can only add other power systems: Eldritch Knight on Fighter).
+ * shared lists, for messages, the names of the subroles or roles that clash.
+ */
+export const assertNoSharedPowerSystems = async (
+  casting: Array<{ powerSystem: string | Types.ObjectId }>,
+  others: Array<{ name: string; casting?: Array<{ powerSystem: Types.ObjectId }> }>,
+  message: (powerSystemName: string, names: string[]) => string
+): Promise<void> => {
+  const PowerSystem = require('../models/powerSystemModel');
+  for (const entry of casting) {
+    const id = entry.powerSystem.toString();
+    const names = others
+      .filter((other) => (other.casting ?? []).some((otherEntry) => otherEntry.powerSystem.toString() === id))
+      .map((other) => other.name);
+    if (names.length) {
+      const powerSystem = await PowerSystem.findById(id, 'name').lean();
+      throw new AppError(message(powerSystem?.name ?? 'A power system', names), 400);
+    }
+  }
+};
+
+/**
+ * Throws a 400 naming the roles and subroles that rely on a power system
+ * rule or label being turned off: rituals, books, focuses or tier 0
+ */
+export const assertCastingRulesHold = async (
+  powerSystemId: Types.ObjectId,
+  rules: PowerSystemRules,
+  labels: PowerSystemLabels
+): Promise<void> => {
+  const Role = require('../models/roleModel');
+  const Subrole = require('../models/subroleModel');
+  const checks: Array<{ off: boolean; what: string; match: Record<string, unknown> }> = [
+    { off: !rules.ritual.enabled, what: `${rules.ritual.label.toLowerCase()}s`, match: { ritual: { $ne: 'none' } } },
+    { off: !rules.book.enabled, what: labels.book, match: { $or: [{ ritual: 'book' }, { book: true }] } },
+    { off: !rules.focus.enabled, what: labels.focus, match: { 'focus.0': { $exists: true } } },
+    { off: !labels.tierZero, what: 'tier 0', match: { tierZero: { $exists: true } } }
+  ];
+  for (const { off, what, match } of checks) {
+    if (!off) continue;
+    const filter = { casting: { $elemMatch: { powerSystem: powerSystemId, ...match } } };
+    const [roles, subroles] = await Promise.all([
+      Role.find(filter, 'name', { skipPopulation: true }).lean(),
+      Subrole.find(filter, 'name', { skipPopulation: true }).lean()
+    ]);
+    const names = [...roles, ...subroles].map((doc: { name: string }) => doc.name);
+    if (names.length) throw new AppError(`Can't turn off ${what} while these cast with it: ${names.join(', ')}`, 400);
+  }
+};
