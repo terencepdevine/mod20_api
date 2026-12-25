@@ -215,8 +215,9 @@ const roleSchema = new Schema<RoleDocument>(
 
 // Slugs are unique within a system: every lookup is by { slug, system }
 roleSchema.index({ slug: 1, system: 1 }, { unique: true });
-// Lookups by name, not unique (names that slugify alike clash on the slug)
-roleSchema.index({ name: 1, system: 1 });
+// A system's roles by name (lists, search); not unique (names that slugify
+// alike clash on the slug)
+roleSchema.index({ system: 1, name: 1 });
 
 // Skill, weapon, armor and tool proficiencies (ProficiencyGrant), validated by parseRoleInput
 addProficiencyGrants(roleSchema, 'proficiencies');

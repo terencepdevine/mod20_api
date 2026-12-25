@@ -8,7 +8,8 @@ const Background = require('../models/backgroundModel');
 const Feature = require('../models/featureModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Background routes are nested under /api/v1/systems/:systemSlug/backgrounds
 
@@ -36,11 +37,42 @@ const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined
 // A Mongo update for parsed input; $unset only when something is cleared
 const toUpdate = ({ $set, $unset }: BackgroundChanges) => ({ $set, ...(Object.keys($unset).length && { $unset }) });
 
-// GET /backgrounds, sorted by name
-exports.getAllBackgrounds = catchAsync(async (req: Request, res: Response) => {
-  const backgrounds = await Background.find({ system: await findSystemId(req) }).sort('name');
+const BACKGROUND_LIST: ListOptions = { sortFields: { name: 'name' }, defaultSort: { name: 1 } };
 
-  sendList(res, backgrounds);
+type Named = { _id: Types.ObjectId; name: string };
+
+interface StoredBackgroundRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  abilityScoreIncrease?: { abilities: Array<Named & { abbr?: string }> };
+  featGrants: Array<{ type: 'fixed' | 'choice'; feats?: Array<Named & { slug: string }> }>;
+  images?: Array<{ imageId: string; orderby: number }>;
+}
+
+/**
+ * GET /backgrounds: summaries (BackgroundListSummary), by name, with
+ * ?search=, ?sort=, ?limit= and ?page=
+ */
+exports.getAllBackgrounds = catchAsync(async (req: Request, res: Response) => {
+  const list = parseListQuery(req.query as Record<string, unknown>, BACKGROUND_LIST);
+  const result = await findList<StoredBackgroundRow>(Background, { system: await findSystemId(req) }, list, (where) =>
+    Background.find(where, 'name slug abilityScoreIncrease.abilities featGrants images', { skipPopulation: true })
+      .populate({ path: 'abilityScoreIncrease.abilities', select: 'name abbr', options: { skipPopulation: true } })
+      .populate({ path: 'featGrants.feats', select: 'name slug', options: { skipPopulation: true } })
+      .lean()
+  );
+  const records = result.records.map((background) => ({
+    id: String(background._id),
+    name: background.name,
+    slug: background.slug,
+    abilities: background.abilityScoreIncrease?.abilities ?? [],
+    // The feats it grants outright (2024: one Origin feat)
+    feats: background.featGrants.flatMap((grant) => (grant.type === 'fixed' ? (grant.feats ?? []) : [])),
+    imageId: firstImageId(background.images)
+  }));
+
+  sendListResult(res, { ...result, records });
 });
 
 exports.getBackground = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

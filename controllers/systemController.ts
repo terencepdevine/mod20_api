@@ -5,7 +5,6 @@ import { ProficiencyGrantInput } from '@mod20/types';
 
 // Models
 const System = require('../models/systemModel');
-const SystemCharacter = require('../models/systemCharacterModel');
 const Ability = require('../models/abilityModel');
 const Skill = require('../models/skillModel');
 const Language = require('../models/languageModel');
@@ -37,8 +36,8 @@ import { fitRoleColumns, renameDistanceUnit } from '../utils/systemGameplay';
 import { assertNothingAboveLevel } from '../utils/levelLimits';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-const factory = require('./handlerFactory');
 import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // =============================================================================
 // UTILITY FUNCTIONS
@@ -87,7 +86,7 @@ const prepareLanguages = async (
 /**
  * Cascade delete all system-related data
  */
-const cascadeDeleteSystemData = async (systemId: string, characterId?: string): Promise<void> => {
+const cascadeDeleteSystemData = async (systemId: string): Promise<void> => {
   // Delete all system-related data in parallel for better performance
   await Promise.all([
     Role.deleteMany({ system: systemId }),
@@ -107,8 +106,7 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
     PowerSystem.deleteMany({ system: systemId }),
     Power.deleteMany({ system: systemId }),
     // Image and Pdf records plus their files on disk
-    deleteSystemMedia(systemId),
-    characterId ? SystemCharacter.deleteOne({ _id: characterId }) : Promise.resolve()
+    deleteSystemMedia(systemId)
   ]);
 };
 
@@ -116,7 +114,37 @@ const cascadeDeleteSystemData = async (systemId: string, characterId?: string): 
 // SYSTEM CRUD OPERATIONS
 // =============================================================================
 
-exports.getAllSystems = factory.getAll(System);
+const SYSTEM_LIST: ListOptions = {
+  sortFields: { name: 'name', createdAt: 'createdAt', updatedAt: 'updatedAt' },
+  defaultSort: { name: 1 }
+};
+
+interface StoredSystemRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  introduction?: { excerpt?: string; thumbnailImageId?: string };
+}
+
+/**
+ * GET /systems: summaries (SystemListSummary), by name, with ?search=,
+ * ?sort=, ?limit= and ?page=
+ */
+exports.getAllSystems = catchAsync(async (req: Request, res: Response) => {
+  const list = parseListQuery(req.query as Record<string, unknown>, SYSTEM_LIST);
+  const result = await findList<StoredSystemRow>(System, {}, list, (where) =>
+    System.find(where, 'name slug introduction.excerpt introduction.thumbnailImageId', { skipPopulation: true }).lean()
+  );
+  const records = result.records.map((system) => ({
+    id: String(system._id),
+    name: system.name,
+    slug: system.slug,
+    excerpt: system.introduction?.excerpt,
+    thumbnailImageId: system.introduction?.thumbnailImageId
+  }));
+
+  sendListResult(res, { ...result, records });
+});
 
 exports.getSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const system = await System.findOne({ slug: req.params.systemSlug });
@@ -246,47 +274,45 @@ exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: Next
 
   // Cascade delete all related data, then the system itself.
   // Failures reach the global error handler with their real cause.
-  await cascadeDeleteSystemData(system._id, system.character);
+  await cascadeDeleteSystemData(system._id);
   await System.deleteOne({ _id: system._id });
 
   sendDeleted(res);
 });
 
 // =============================================================================
-// SYSTEM NAVIGATION AND CHARACTER DATA
+// SYSTEM NAVIGATION
 // =============================================================================
 
 exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const system = await System.findOne({ slug: req.params.systemSlug }).select(
-    'name character slug id labels'
-  );
+  const system = await System.findOne({ slug: req.params.systemSlug }, 'name slug labels', { skipPopulation: true });
 
   if (!system) {
     return next(new AppError('No System found with that Slug', 404));
   }
 
-  // Organize races into hierarchical structure (parent races with variant children)
-  const parentRaces = system.character.races.filter((race: any) => !race.parentRace);
-  const variantRaces = system.character.races.filter((race: any) => race.parentRace);
+  // Roles and races, by name
+  const [roles, races]: [
+    Array<{ _id: Types.ObjectId; name: string; slug: string }>,
+    Array<{ _id: Types.ObjectId; name: string; slug: string; parentRace: Types.ObjectId | null }>
+  ] = await Promise.all([
+    Role.find({ system: system._id }, 'name slug', { skipPopulation: true }).sort({ name: 1 }).lean(),
+    Race.find({ system: system._id }, 'name slug parentRace', { skipPopulation: true }).sort({ name: 1 }).lean()
+  ]);
 
-  const racesWithVariants = parentRaces.map((parentRace: any) => {
-    const variants = variantRaces
-      .filter((variant: any) => {
-        // Handle both populated objects and string IDs
-        const parentRaceId = variant.parentRace?._id?.toString() || variant.parentRace?.toString();
-        return parentRaceId === parentRace._id.toString();
-      })
-      .map((variant: any) => ({
-        name: variant.name,
-        slug: variant.slug
-      }));
-
-    return {
-      name: parentRace.name,
-      slug: parentRace.slug,
-      children: variants.length > 0 ? variants : undefined
-    };
-  });
+  // Base races, each with its subraces under it
+  const racesWithVariants = races
+    .filter((race) => !race.parentRace)
+    .map((parentRace) => {
+      const variants = races
+        .filter((variant) => variant.parentRace?.equals(parentRace._id))
+        .map((variant) => ({ name: variant.name, slug: variant.slug }));
+      return {
+        name: parentRace.name,
+        slug: parentRace.slug,
+        children: variants.length > 0 ? variants : undefined
+      };
+    });
 
   // Each role lists its subroles, by name
   const subroles: Array<{ name: string; slug: string; role: Types.ObjectId }> = await Subrole.find(
@@ -324,7 +350,7 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     {
       name: getPluralLabel(system.labels, 'role'),
       slug: 'roles',
-      children: system.character.roles.map((role: any) => {
+      children: roles.map((role) => {
         const children = subroles
           .filter((subrole) => subrole.role.equals(role._id))
           .map((subrole) => ({ name: subrole.name, slug: subrole.slug }));
@@ -368,16 +394,6 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     systemId: system.id,
     navigation
   });
-});
-
-exports.getSystemCharacter = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const system = await System.findOne({ slug: req.params.systemSlug }).select('name character');
-
-  if (!system) {
-    return next(new AppError('No System found with that slug', 404));
-  }
-
-  sendItem(res, system.character);
 });
 
 exports.getSystemIntroduction = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

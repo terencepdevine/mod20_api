@@ -122,7 +122,9 @@ const featSchema = new Schema<FeatDocument>(
 
 // Slugs are unique within a system: every lookup is by { slug, system }
 featSchema.index({ slug: 1, system: 1 }, { unique: true });
+// Lists: by name, or one category's by name
 featSchema.index({ system: 1, category: 1, name: 1 });
+featSchema.index({ system: 1, name: 1 });
 
 // Skill, weapon, armor and tool proficiencies (ProficiencyGrant), checked by parseFeatInput
 addProficiencyGrants(featSchema, 'proficiencies');

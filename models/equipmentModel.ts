@@ -192,7 +192,9 @@ const equipmentSchema = new Schema<EquipmentDocument>(
 
 // Slugs are unique within a system: every lookup is by { slug, system }
 equipmentSchema.index({ slug: 1, system: 1 }, { unique: true });
+// Lists: by name, or one type's by name
 equipmentSchema.index({ system: 1, type: 1, name: 1 });
+equipmentSchema.index({ system: 1, name: 1 });
 
 equipmentSchema.pre('validate', setSlug);
 equipmentSchema.pre('findOneAndUpdate', setSlug);

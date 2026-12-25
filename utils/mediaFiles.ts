@@ -6,9 +6,15 @@ import { Types } from 'mongoose';
 const Image = require('../models/imageModel');
 const Pdf = require('../models/pdfModel');
 
+// The public folder: PUBLIC_DIR when set, else public/ in the working
+// directory the server starts in (__dirname would point at dist/ in the
+// compiled build). Resolved once: uploads are written here and app.ts serves
+// it, so the two always agree.
+export const PUBLIC_DIR = path.resolve(process.env.PUBLIC_DIR || 'public');
+
 // Where media library uploads are stored
-export const IMAGE_MEDIA_DIR = 'public/img/media';
-export const PDF_LIBRARY_DIR = 'public/pdf/library';
+export const IMAGE_MEDIA_DIR = path.join(PUBLIC_DIR, 'img/media');
+export const PDF_LIBRARY_DIR = path.join(PUBLIC_DIR, 'pdf/library');
 
 // Resized versions generated for every uploaded image (stored next to the original)
 export const IMAGE_RESIZE_CONFIG = {

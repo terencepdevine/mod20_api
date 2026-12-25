@@ -10,10 +10,10 @@ const Role = require('../models/roleModel');
 const Feature = require('../models/featureModel');
 const Subrole = require('../models/subroleModel');
 const System = require('../models/systemModel');
-const SystemCharacter = require('../models/systemCharacterModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Role routes are nested under /api/v1/systems/:systemSlug/roles
 
@@ -55,11 +55,37 @@ const assertSubroleFeaturesFrom = async (roleId: Types.ObjectId, subroleLevel: n
   );
 };
 
+const ROLE_LIST: ListOptions = { sortFields: { name: 'name', hitDie: 'hitDie' }, defaultSort: { name: 1 } };
+
+interface StoredRoleRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  primaryAbilities: unknown;
+  hitDie: number;
+  casting: Array<{ powerSystem: Types.ObjectId }>;
+  images?: Array<{ imageId: string; orderby: number }>;
+}
+
+/**
+ * GET /roles: summaries (RoleListSummary), by name, with ?search=, ?sort=,
+ * ?limit= and ?page=
+ */
 exports.getAllRoles = catchAsync(
   async (req: Request, res: Response) => {
-    const roles = await Role.find({ system: await findSystemId(req) }).sort('name');
+    const list = parseListQuery(req.query as Record<string, unknown>, ROLE_LIST);
+    const result = await findList<StoredRoleRow>(Role, { system: await findSystemId(req) }, list, (where) =>
+      Role.find(where, 'name slug primaryAbilities hitDie casting.powerSystem images', { skipPopulation: true })
+        .populate({ path: 'primaryAbilities.abilities', select: 'name abbr', options: { skipPopulation: true } })
+        .lean()
+    );
+    const records = result.records.map(({ casting, images, ...role }) => ({
+      ...role,
+      powerSystems: casting.map((entry) => String(entry.powerSystem)),
+      imageId: firstImageId(images)
+    }));
 
-    sendList(res, roles);
+    sendListResult(res, { ...result, records });
   }
 );
 
@@ -87,11 +113,11 @@ exports.getRole = catchAsync(
 exports.createRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     // The system always comes from the URL, never the request body. Looked up
-    // once: its id scopes the role, its character lists the role, its max
-    // level sizes the class table columns.
+    // once: its id scopes the role, its max level sizes the class table
+    // columns.
     const system = await System.findOne(
       { slug: req.params.systemSlug },
-      '_id character gameplay.maxLevel gameplay.units',
+      '_id gameplay.maxLevel gameplay.units',
       { skipPopulation: true }
     );
     if (!system) return next(new AppError('No system found with that slug', 404));
@@ -108,15 +134,6 @@ exports.createRole = catchAsync(
       ...(startingEquipment && { startingEquipment }),
       system: system._id
     });
-
-    // Add the role to the SystemCharacter's roles array
-    if (system.character) {
-      await SystemCharacter.findByIdAndUpdate(
-        system.character,
-        { $addToSet: { roles: newRole._id } },
-        { new: true }
-      );
-    }
 
     // Re-fetch so the response is the populated RoleType shape
     const populatedRole = await Role.findById(newRole._id);
@@ -207,15 +224,6 @@ exports.deleteRole = catchAsync(
       Subrole.deleteMany({ role: role._id }),
       removeFromPowerLists({ roleIds: [role._id], subroleIds })
     ]);
-
-    // Remove the role from the SystemCharacter's roles array
-    const system = await System.findById(role.system, null, { skipPopulation: true });
-    if (system && system.character) {
-      await SystemCharacter.findByIdAndUpdate(
-        system.character,
-        { $pull: { roles: role._id } }
-      );
-    }
 
     sendDeleted(res);
   }

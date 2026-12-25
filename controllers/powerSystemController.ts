@@ -9,7 +9,8 @@ const PowerSystem = require('../models/powerSystemModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Power system routes are nested under /api/v1/systems/:systemSlug/power-systems
 
@@ -43,11 +44,12 @@ const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined
   if (clash) throw new AppError(`This system already has a power system named "${clash.name}"`, 400);
 };
 
-// GET /power-systems, in display order
+// GET /power-systems, in display order, with ?search=, ?sort= (order, name), ?limit= and ?page=
 exports.getAllPowerSystems = catchAsync(async (req: Request, res: Response) => {
-  const powerSystems = await PowerSystem.find({ system: await findSystemId(req) }).sort({ order: 1, name: 1 });
+  const list = parseListQuery(req.query as Record<string, unknown>, ORDERED_LIST);
+  const result = await findList(PowerSystem, { system: await findSystemId(req) }, list, (where) => PowerSystem.find(where));
 
-  sendList(res, powerSystems);
+  sendListResult(res, result);
 });
 
 exports.getPowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

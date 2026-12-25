@@ -10,7 +10,8 @@ const Equipment = require('../models/equipmentModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
 
 // Equipment routes are nested under /api/v1/systems/:systemSlug/equipment
 
@@ -47,17 +48,53 @@ const toUpdate = ({ data, unset }: ParsedEquipment) => ({
   ...(unset.length && { $unset: Object.fromEntries(unset.map((field) => [field, ''])) })
 });
 
+const EQUIPMENT_LIST: ListOptions = {
+  sortFields: { name: 'name', type: 'type', weight: 'weight' },
+  defaultSort: { name: 1 }
+};
+
+// The type details a row shows (EquipmentListSummary)
+const ROW_FIELDS = [
+  'name slug type cost weight images',
+  'weapon.category weapon.kind weapon.damage weapon.properties weapon.mastery',
+  'armor',
+  'tool.ability',
+  'gear.category'
+].join(' ');
+
+interface StoredItemRow {
+  _id: Types.ObjectId;
+  images: Array<{ imageId: string; orderby: number }>;
+  [field: string]: unknown;
+}
+
+/**
+ * GET /equipment: summaries (EquipmentListSummary), by name. ?type= narrows
+ * to one type, beside ?search=, ?sort=, ?limit= and ?page=.
+ */
 exports.getAllEquipment = catchAsync(async (req: Request, res: Response) => {
-  const { type } = req.query;
+  const query = req.query as Record<string, unknown>;
+  const list = parseListQuery(query, EQUIPMENT_LIST);
+  const type = queryText(query, 'type');
   if (type !== undefined && !isEquipmentKind(type)) {
     throw new AppError(`type must be one of ${EQUIPMENT_KINDS.join(', ')}`, 400);
   }
-  const equipment = await Equipment.find({
-    system: await findSystemId(req),
-    ...(type && { type: type as EquipmentKind })
-  }).sort('name');
+  const filter = { system: await findSystemId(req), ...(type && { type: type as EquipmentKind }) };
 
-  sendList(res, equipment);
+  const named = { select: 'name', options: { skipPopulation: true } };
+  const result = await findList<StoredItemRow>(Equipment, filter, list, (where) =>
+    Equipment.find(where, ROW_FIELDS, { skipPopulation: true })
+      .populate({
+        path: 'weapon.category weapon.damage.damageType weapon.properties.property weapon.mastery armor.category gear.category',
+        ...named
+      })
+      .populate({ path: 'tool.ability', select: 'name abbr', options: { skipPopulation: true } })
+      .populate({ path: 'weapon.properties.ammunition', select: 'name slug type', options: { skipPopulation: true } })
+      .lean()
+  );
+  const records = result.records.map(({ images, ...item }) => ({ ...item, imageId: firstImageId(images) }));
+
+  sendListResult(res, { ...result, records });
 });
 
 exports.getEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

@@ -4,9 +4,6 @@ const authController = require('./../controllers/authController');
 
 const router = express.Router();
 
-// Route for searching images (before /:id routes to avoid conflicts)
-router.get('/search', imageController.searchImages);
-
 // Anyone can browse the media library; only admins upload, edit and delete
 router
   .route('/')

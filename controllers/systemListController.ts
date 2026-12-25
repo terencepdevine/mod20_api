@@ -4,6 +4,7 @@ import { SystemListItemInput, SystemListKind, SystemListLinkField, TimeUnitKind 
 import { findSystemId } from '../utils/systemScope';
 import {
   isSystemListKind,
+  SYSTEM_LIST_KINDS,
   SYSTEM_LIST_KINDS_WITH_DEFAULT,
   SYSTEM_LIST_KINDS_WITH_TIME_KIND,
   SYSTEM_LIST_LINK_FIELDS,
@@ -17,7 +18,8 @@ import { parseRichText } from '../utils/richText';
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendList } from '../utils/respond';
+import { sendItem, sendList } from '../utils/respond';
+import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
 
 const NAME_MAX_LENGTH = 40;
 
@@ -40,6 +42,29 @@ const getKind = (req: Request): SystemListKind => {
 
 const findListItems = (systemId: Types.ObjectId, kind: SystemListKind) =>
   SystemListItem.find({ system: systemId, kind }).sort({ order: 1 });
+
+/**
+ * GET /systems/:systemSlug/lists?kinds=sizes,conditions: each kind's items
+ * in order, keyed by kind (SystemListsByKind). Without kinds, every kind.
+ * An unknown kind is a 400.
+ */
+exports.getSystemLists = catchAsync(async (req: Request, res: Response) => {
+  const { kinds } = req.query;
+  if (kinds !== undefined && typeof kinds !== 'string') throw new AppError('kinds must be sent once, comma-separated', 400);
+  const asked = kinds === undefined ? [...SYSTEM_LIST_KINDS] : [...new Set(kinds.split(',').map((kind) => kind.trim()))];
+  const unknown = asked.filter((kind) => !isSystemListKind(kind));
+  if (unknown.length) {
+    throw new AppError(`Unknown list kind${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}. Kinds are ${SYSTEM_LIST_KINDS.join(', ')}`, 400);
+  }
+
+  const items: Array<{ kind: SystemListKind }> = await SystemListItem.find({
+    system: await findSystemId(req),
+    kind: { $in: asked }
+  }).sort({ order: 1 });
+  const byKind = Object.fromEntries(asked.map((kind) => [kind, items.filter((item) => item.kind === kind)]));
+
+  sendItem(res, byKind);
+});
 
 /**
  * Validates a SystemListInput body. Order comes from each item's position.
@@ -233,11 +258,14 @@ const replaceList = async (
 
 exports.getSystemList = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
+    // In order, with ?search=, ?sort= (order, name), ?limit= and ?page=
     const kind = getKind(req);
-    const systemId = await findSystemId(req);
-    const items = await findListItems(systemId, kind);
+    const list = parseListQuery(req.query as Record<string, unknown>, ORDERED_LIST);
+    const result = await findList(SystemListItem, { system: await findSystemId(req), kind }, list, (where) =>
+      SystemListItem.find(where)
+    );
 
-    sendList(res, items);
+    sendListResult(res, result);
   }
 );
 

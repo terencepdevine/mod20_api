@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 const User = require('../models/userModel');
 const catchAsync = require('../utils/catchAsync');
@@ -49,7 +50,21 @@ exports.createUser = (req: Request, res: Response, next: NextFunction) => {
 };
 
 exports.getUser = factory.getOne(User);
-exports.getAllUsers = factory.getAll(User);
+
+const USER_LIST: ListOptions = {
+  sortFields: { name: 'name', email: 'email' },
+  defaultSort: { name: 1 },
+  searchFields: ['name', 'email']
+};
+
+// GET /users: active users by name, with ?search= (name or email), ?sort=, ?limit= and ?page=
+exports.getAllUsers = catchAsync(async (req: Request, res: Response) => {
+  const list = parseListQuery(req.query as Record<string, unknown>, USER_LIST);
+  // The find hook hides closed accounts; the count needs it said
+  const result = await findList(User, { active: { $ne: false } }, list, (where) => User.find(where));
+
+  sendListResult(res, result);
+});
 
 // Do NOT update passwords with this!
 exports.updateUser = factory.updateOne(User);
