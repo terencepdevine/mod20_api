@@ -414,6 +414,8 @@ const raceSchema = new Schema<RaceDocument>(
 // Add compound unique index for name + system and slug + system
 raceSchema.index({ name: 1, system: 1 }, { unique: true });
 raceSchema.index({ slug: 1, system: 1 }, { unique: true });
+// A system's races by name (lists, search, navigation)
+raceSchema.index({ system: 1, name: 1 });
 
 raceSchema.pre('validate', setSlug);
 raceSchema.pre('findOneAndUpdate', setSlug);

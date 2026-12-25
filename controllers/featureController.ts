@@ -18,6 +18,7 @@ const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId],
 // /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
@@ -229,11 +230,18 @@ const assertFeatureLevels = async (owner: FeatureOwner, changes: FeatureChange[]
 
 const ownerFeatures = (owner: FeatureOwner) => Feature.find(ownerFilter(owner)).sort({ level: 1, order: 1 });
 
+const FEATURE_LIST: ListOptions = {
+  sortFields: { level: 'level', order: 'order', name: 'name' },
+  defaultSort: { level: 1, order: 1 }
+};
+
+// By level then order, with ?search=, ?sort= (level, order, name), ?limit= and ?page=
 exports.getFeatures = catchAsync(async (req: Request, res: Response) => {
   const { owner } = await findOwner(req);
-  const features = await ownerFeatures(owner);
+  const list = parseListQuery(req.query as Record<string, unknown>, FEATURE_LIST);
+  const result = await findList(Feature, ownerFilter(owner), list, (where) => Feature.find(where));
 
-  sendList(res, features);
+  sendListResult(res, result);
 });
 
 exports.getFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

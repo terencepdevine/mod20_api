@@ -51,8 +51,8 @@ const traitSchema = new Schema<TraitDocument>({
 
 // Add compound unique index for slug + system (slugs must be unique within a system)
 traitSchema.index({ slug: 1, system: 1 }, { unique: true });
-// Add index for performance (but not unique to allow duplicate names)
-traitSchema.index({ name: 1, system: 1 });
+// A system's traits in order then by name (lists, search); not unique
+traitSchema.index({ system: 1, order: 1, name: 1 });
 
 // Add slug generation middleware
 traitSchema.pre('validate', setSlug);

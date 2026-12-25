@@ -3,8 +3,7 @@ import { Model, PopulateOptions } from 'mongoose';
 
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
-const APIFeatures = require('../utils/apiFeatures');
-import { sendDeleted, sendItem, sendList } from '../utils/respond';
+import { sendDeleted, sendItem } from '../utils/respond';
 
 /**
  * Generic CRUD handlers for top-level collections addressed by id
@@ -54,16 +53,4 @@ export const getOne = <T>(EntityModel: Model<T>, popOptions?: PopulateOptions) =
     }
 
     sendItem(res, doc);
-  });
-
-export const getAll = <T>(EntityModel: Model<T>) =>
-  catchAsync(async (req: Request, res: Response) => {
-    const features = new APIFeatures(EntityModel.find(), req.query)
-      .filter()
-      .sort()
-      .limitFields()
-      .paginate();
-    const doc = await features.query;
-
-    sendList(res, doc);
   });

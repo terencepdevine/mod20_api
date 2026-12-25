@@ -70,6 +70,9 @@ userSchema.pre('save', function(this: any, next: () => void) {
   next();
 });
 
+// The users list: active users by name
+userSchema.index({ active: 1, name: 1 });
+
 userSchema.pre(/^find/, function(this: any, next: () => void) {
   this.find({ active: { $ne: false } });
   next();

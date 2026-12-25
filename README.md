@@ -91,6 +91,19 @@ GET /api/v1/systems/my-system/traits
 }
 ```
 
+**Lists are summaries.** Powers, equipment, feats, backgrounds, races, roles, subroles and systems are listed as summaries (`PowerListSummary`, `EquipmentListSummary`, ...): only what a card, table row or picker shows. The single-record route returns everything. Words the rows share are sent once in `included`: a list of powers carries each power system's labels, rules and categories, and the time units and area shapes its rows use, and the rows point at them by id.
+
+**Every list takes** `?search=` (names containing it, any case; special characters match themselves), `?sort=` (the list's sort fields, comma-separated, `-` for descending: `?sort=-tier,name`), `?limit=` (1 to 200) and `?page=` (from 1, with a limit), beside its own filters (`?type=`, `?tier=`, `?category=`, ...). Without a limit every record comes back, as pickers need. With one, `total`, `page` and `pages` sit beside `results`:
+
+```http
+GET /api/v1/systems/my-system/equipment?type=gear&search=rope&limit=20&page=1
+```
+```json
+{ "status": "success", "results": 3, "total": 3, "page": 1, "pages": 1, "data": [ ... ] }
+```
+
+**Several system lists at once**: `GET /systems/:systemSlug/lists?kinds=sizes,conditions` returns `{ sizes: [...], conditions: [...] }` (every kind without `kinds`; an unknown kind is a 400), for forms that need several lists.
+
 **A delete**: `204 No Content`, with no body
 
 ```http

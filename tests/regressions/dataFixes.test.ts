@@ -58,11 +58,9 @@ it('a race create or update only takes RaceInput fields, and the slug follows th
   expect((await send('post', at('/races'), admin, { introduction: '<p>x</p>' })).status).toBe(400);
 });
 
-it("a system update can't take another system's character, slug or ids", async () => {
+it("a system update can't take another system's slug or ids", async () => {
   const before = await System.findById(a.id, null, { skipPopulation: true }).lean();
-  const other = await System.findById(b.id, 'character', { skipPopulation: true }).lean();
   const res = await send('patch', `/systems/${a.slug}`, admin, {
-    character: other.character.toString(),
     slug: 'hacked',
     id: b.id,
     createdAt: '2000-01-01T00:00:00.000Z',
@@ -71,7 +69,6 @@ it("a system update can't take another system's character, slug or ids", async (
   });
   expect(res.status).toBe(200);
   const after = await System.findById(a.id, null, { skipPopulation: true }).lean();
-  expect(after.character.toString()).toBe(before.character.toString());
   expect(after.slug).toBe(before.slug);
   expect(String(after.createdAt)).toBe(String(before.createdAt));
   expect(after.gameplay.abilities).toHaveLength(before.gameplay.abilities.length);
@@ -100,13 +97,4 @@ it('a role or subrole a power grant choice picks from cannot be deleted; its own
   // Without the other role's grant, only its own remain
   await send('delete', at(`/roles/cleric/features/${borrowed.id}`), admin);
   expect((await send('delete', at('/roles/wizard'), admin)).status).toBe(204);
-});
-
-it('/systems/:systemSlug/character finds the system by slug', async () => {
-  const res = await send('get', `/systems/${a.slug}/character`);
-  expect(res.status).toBe(200);
-  // The system's character data (its roles and races)
-  expect(res.body.data).toHaveProperty('roles');
-  expect(res.body.data).toHaveProperty('races');
-  expect((await send('get', '/systems/no-such-system/character')).status).toBe(404);
 });

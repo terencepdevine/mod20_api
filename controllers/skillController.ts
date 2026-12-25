@@ -10,6 +10,7 @@ const Ability = require('../models/abilityModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendList } from '../utils/respond';
+import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
 
 interface ParsedSkill extends ParsedNamedItem {
   relatedAbility: string | null;
@@ -47,9 +48,11 @@ const parseSkills = async (body: unknown, systemId: Types.ObjectId): Promise<Par
 // GET /systems/:systemSlug/skills
 exports.getSkills = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const items = await findSkills(await findSystemId(req));
+    // In order, with ?search=, ?sort= (order, name), ?limit= and ?page=
+    const list = parseListQuery(req.query as Record<string, unknown>, ORDERED_LIST);
+    const result = await findList(Skill, { system: await findSystemId(req) }, list, (where) => Skill.find(where));
 
-    sendList(res, items);
+    sendListResult(res, result);
   }
 );
 

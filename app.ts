@@ -1,7 +1,7 @@
 const express = require('express');
 
-import path from 'path';
 import { rejectUnderscoreId } from './utils/rejectUnderscoreId';
+import { PUBLIC_DIR } from './utils/mediaFiles';
 import { Request, Response, NextFunction } from 'express';
 
 const cors = require('cors');
@@ -66,13 +66,10 @@ app.use(express.json({ limit: '10mb' }));
 // Records use id, never _id
 app.use(rejectUnderscoreId);
 
-// Uploads are written to paths relative to the working directory
-// (e.g. 'public/img/media'), so serve them from the same place. Using
-// __dirname would point at dist/ when running the compiled build.
-const publicDir = path.resolve('public');
+// Uploads are written under PUBLIC_DIR, so it is served from the same place.
 // Files are served as their extension's type, never sniffed into another
 // (an upload read as HTML would run as a page on this origin)
-const publicFiles = express.static(publicDir, {
+const publicFiles = express.static(PUBLIC_DIR, {
   setHeaders: (res: Response) => res.setHeader('X-Content-Type-Options', 'nosniff')
 });
 app.use('/public', publicFiles);

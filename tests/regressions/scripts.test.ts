@@ -9,7 +9,7 @@ import { testDatabaseUri } from '../setup/database';
 import { createAdmin, createSystem, TestSystem } from '../helpers';
 
 /**
- * The repair scripts of prompts 1 to 4, and the server's start-up check, run
+ * The repair scripts, and the server's start-up check, run
  * as the user runs them, against this test file's in-memory database. They
  * load the compiled code: `npm test` builds first.
  */
@@ -87,6 +87,39 @@ it('fixImageRecords corrects stored sizes and lists missing files (prompt 1)', a
   runScript('fixImageRecords.js', true);
   expect((await Image.findById(real._id).lean()).dimensions).toEqual({ width: 64, height: 32 });
   expect(fs.existsSync(path.join(mediaDir, 'real.png'))).toBe(true);
+});
+
+it('removeSystemCharacters unsets character and drops the old collection', async () => {
+  const systems = mongoose.connection.collection('systems');
+  const characterId = new mongoose.Types.ObjectId();
+  await mongoose.connection.collection('systemcharacters').insertOne({ _id: characterId, name: 'Old', roles: [], races: [] });
+  await systems.updateOne({ _id: new mongoose.Types.ObjectId(system.id) }, { $set: { character: characterId } });
+
+  expect(runScript('removeSystemCharacters.js')).toMatch(/systems with a character field: 1[\s\S]*systemcharacters: 1 record/);
+  expect(await systems.countDocuments({ character: { $exists: true } })).toBe(1);
+  runScript('removeSystemCharacters.js', true);
+  expect(await systems.countDocuments({ character: { $exists: true } })).toBe(0);
+  expect(await mongoose.connection.db.listCollections({ name: 'systemcharacters' }).toArray()).toEqual([]);
+  expect(runScript('removeSystemCharacters.js')).toMatch(/systemcharacters: no collection/);
+});
+
+it('syncIndexes replaces old indexes with the models\' ones', async () => {
+  const Role = require('../../models/roleModel');
+  // Waits for the model's own index builds, so they don't race the changes below
+  await Role.init();
+  const roles = mongoose.connection.collection('roles');
+  // The index the model used to declare, instead of its new one
+  await roles.dropIndex('system_1_name_1');
+  await roles.createIndex({ name: 1, system: 1 });
+
+  const dry = runScript('syncIndexes.js');
+  expect(dry).toMatch(/roles:\s+- drop name_1_system_1\s+\+ create \{"system":1,"name":1\}/);
+  expect((await roles.listIndexes().toArray()).map((index) => index.name)).toContain('name_1_system_1');
+  runScript('syncIndexes.js', true);
+  const names = (await roles.listIndexes().toArray()).map((index) => index.name);
+  expect(names).toContain('system_1_name_1');
+  expect(names).not.toContain('name_1_system_1');
+  expect(runScript('syncIndexes.js')).not.toMatch(/roles:/);
 });
 
 describe('starting the server (prompt 4)', () => {

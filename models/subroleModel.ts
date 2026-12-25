@@ -83,6 +83,8 @@ const subroleSchema = new Schema<SubroleDocument>(
 
 // Slugs are unique within a role: every lookup is by { role, slug }
 subroleSchema.index({ role: 1, slug: 1 }, { unique: true });
+// A role's subroles by name (lists, search)
+subroleSchema.index({ role: 1, name: 1 });
 // Cascade deletes when a system is removed
 subroleSchema.index({ system: 1 });
 

@@ -1,21 +1,63 @@
 import { Request, Response, NextFunction } from 'express';
+import { Types } from 'mongoose';
 import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { DEFENSE_FIELDS, parseRaceInput, StoredRaceWithDefenses } from '../utils/raceInput';
 
 const Race = require('../models/raceModel');
-const System = require('../models/systemModel');
-const SystemCharacter = require('../models/systemCharacterModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Race routes are nested under /api/v1/systems/:systemSlug/races
 
+const RACE_LIST: ListOptions = { sortFields: { name: 'name' }, defaultSort: { name: 1 } };
+
+type Named = { _id: Types.ObjectId; name: string };
+
+interface StoredRaceRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  creatureType: Named;
+  size?: { options: Array<Named & { order: number }> };
+  parentRace: (Named & { slug: string; size?: { options: Array<Named & { order: number }> } }) | null;
+  images?: Array<{ imageId: string; orderby: number }>;
+}
+
+// Sizes smallest to largest (the list's order), as id and name
+const sizesOf = (size: StoredRaceRow['size']) =>
+  [...(size?.options ?? [])].sort((a, b) => a.order - b.order).map(({ _id, name }) => ({ id: String(_id), name }));
+
+/**
+ * GET /races: summaries (RaceListSummary), by name, with ?search=, ?sort=,
+ * ?limit= and ?page=. A subrace that states no size shows its parent's.
+ */
 exports.getAllRaces = catchAsync(
   async (req: Request, res: Response) => {
-    const races = await Race.find({ system: await findSystemId(req) }).sort('name');
+    const list = parseListQuery(req.query as Record<string, unknown>, RACE_LIST);
+    const sizes = { path: 'size.options', select: 'name order', options: { skipPopulation: true } };
+    const result = await findList<StoredRaceRow>(Race, { system: await findSystemId(req) }, list, (where) =>
+      Race.find(where, 'name slug creatureType size.options parentRace images', { skipPopulation: true })
+        .populate({ path: 'creatureType', select: 'name', options: { skipPopulation: true } })
+        .populate(sizes)
+        .populate({ path: 'parentRace', select: 'name slug size.options', options: { skipPopulation: true }, populate: sizes })
+        .lean()
+    );
+    const records = result.records.map((race) => {
+      const own = sizesOf(race.size);
+      return {
+        id: String(race._id),
+        name: race.name,
+        slug: race.slug,
+        creatureType: race.creatureType,
+        sizes: own.length || !race.parentRace ? own : sizesOf(race.parentRace.size),
+        parentRace: race.parentRace && { id: String(race.parentRace._id), name: race.parentRace.name, slug: race.parentRace.slug },
+        imageId: firstImageId(race.images)
+      };
+    });
 
-    sendList(res, races);
+    sendListResult(res, { ...result, records });
   }
 );
 
@@ -35,12 +77,6 @@ exports.createRace = catchAsync(
     const { data } = await parseRaceInput(req.body, systemId, null);
 
     const newRace = await Race.create({ ...data, system: systemId });
-
-    // Add the race to the SystemCharacter's races array
-    const system = await System.findById(systemId, null, { skipPopulation: true });
-    if (system && system.character) {
-      await SystemCharacter.findByIdAndUpdate(system.character, { $addToSet: { races: newRace._id } });
-    }
 
     // Re-fetch so the response is the populated RaceType shape
     const populatedRace = await Race.findById(newRace._id);
@@ -94,16 +130,7 @@ exports.deleteRace = catchAsync(
       ));
     }
 
-    const race = await Race.findOneAndDelete({ _id: existing._id });
-
-    // Remove the race from the SystemCharacter's races array
-    const system = await System.findById(race.system, null, { skipPopulation: true });
-    if (system && system.character) {
-      await SystemCharacter.findByIdAndUpdate(
-        system.character,
-        { $pull: { races: race._id } }
-      );
-    }
+    await Race.findOneAndDelete({ _id: existing._id });
 
     sendDeleted(res);
   }

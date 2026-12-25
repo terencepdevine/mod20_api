@@ -11,9 +11,11 @@ const Power = require('../models/powerModel');
 const PowerSystem = require('../models/powerSystemModel');
 const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
+const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, queryBoolean, queryText, sendListResult } from '../utils/listQuery';
 
 // Power routes are nested under /api/v1/systems/:systemSlug/powers
 
@@ -64,57 +66,151 @@ const resolveId = async (
   return found._id;
 };
 
-const booleanQuery = (value: unknown, label: string): boolean => {
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  throw new AppError(`${label} must be true or false`, 400);
+const POWER_LIST: ListOptions = {
+  sortFields: { name: 'name', tier: 'tier' },
+  defaultSort: { tier: 1, name: 1 }
 };
 
+type Named = { _id: Types.ObjectId; name: string };
+
+// A power as GET /powers reads it, references populated with names only
+interface StoredPowerRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  tier: number;
+  powerSystem: Types.ObjectId;
+  category?: Types.ObjectId;
+  castingTime: { amount: number; unit: Types.ObjectId; reactionTrigger?: string };
+  range: { type: string; distance?: number };
+  area?: { shape: Types.ObjectId; size: number };
+  duration: { type: string; amount?: number; unit?: Types.ObjectId; concentration: boolean };
+  ritual: boolean;
+  components: Array<{ component: Types.ObjectId }>;
+  roles: Named[];
+  subroles: Named[];
+  images: Array<{ imageId: string; orderby: number }>;
+}
+
+interface PowerSystemRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  labels: unknown;
+  rules: unknown;
+  categories: Named[];
+  components: Array<{ _id: Types.ObjectId; abbreviation: string }>;
+}
+
+const byName = (names: Named[]) => names.map((entry) => entry.name).sort((a, b) => a.localeCompare(b));
+
 /**
- * GET /powers, by tier then name. Filters: ?powerSystem= (slug or id),
+ * GET /powers: summaries (PowerListResponse), by tier then name, with the
+ * words they share included once. Filters: ?powerSystem= (slug or id),
  * ?tier=, ?category= (id), ?role= (slug or id), ?subrole= (slug or id),
- * ?ritual= and ?concentration= (true or false).
+ * ?ritual= and ?concentration= (true or false), beside ?search=, ?sort=,
+ * ?limit= and ?page=.
  */
 exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
   const systemId = await findSystemId(req);
-  const { powerSystem, tier, category, role, subrole, ritual, concentration } = req.query;
+  const query = req.query as Record<string, unknown>;
+  const list = parseListQuery(query, POWER_LIST);
   const filter: Record<string, unknown> = { system: systemId };
-  const asText = (value: unknown, label: string) => {
-    if (typeof value !== 'string' || !value) throw new AppError(`${label} must be a single value`, 400);
-    return value;
-  };
 
-  if (powerSystem !== undefined) filter.powerSystem = await resolveId(PowerSystem, systemId, asText(powerSystem, 'powerSystem'), 'power system');
+  const powerSystem = queryText(query, 'powerSystem');
+  if (powerSystem !== undefined) filter.powerSystem = await resolveId(PowerSystem, systemId, powerSystem, 'power system');
+  const tier = queryText(query, 'tier');
   if (tier !== undefined) {
-    const value = Number(tier);
-    if (!Number.isInteger(value) || value < 0) throw new AppError('tier must be a whole number', 400);
-    filter.tier = value;
+    if (!/^\d+$/.test(tier)) throw new AppError('tier must be a whole number', 400);
+    filter.tier = Number(tier);
   }
+  const category = queryText(query, 'category');
   if (category !== undefined) {
-    const value = asText(category, 'category');
-    if (!isHexId(value)) throw new AppError('category must be a category id', 400);
-    filter.category = value;
+    if (!isHexId(category)) throw new AppError('category must be a category id', 400);
+    filter.category = new Types.ObjectId(category);
   }
-  if (role !== undefined) filter.roles = await resolveId(Role, systemId, asText(role, 'role'), 'role');
+  const role = queryText(query, 'role');
+  if (role !== undefined) filter.roles = await resolveId(Role, systemId, role, 'role');
+  const subrole = queryText(query, 'subrole');
   if (subrole !== undefined) {
-    const value = asText(subrole, 'subrole');
-    if (isHexId(value)) {
-      filter.subroles = value;
+    if (isHexId(subrole)) {
+      filter.subroles = new Types.ObjectId(subrole);
     } else {
       // Subrole slugs are unique per role, so a slug must name one subrole
-      const found: Array<{ _id: Types.ObjectId }> = await Subrole.find({ system: systemId, slug: value }, '_id', {
+      const found: Array<{ _id: Types.ObjectId }> = await Subrole.find({ system: systemId, slug: subrole }, '_id', {
         skipPopulation: true
       }).lean();
-      if (found.length !== 1) throw new AppError(found.length ? `More than one subrole is "${value}"; use its id` : `No subrole "${value}" in this system`, 400);
+      if (found.length !== 1) throw new AppError(found.length ? `More than one subrole is "${subrole}"; use its id` : `No subrole "${subrole}" in this system`, 400);
       filter.subroles = found[0]._id;
     }
   }
-  if (ritual !== undefined) filter.ritual = booleanQuery(ritual, 'ritual');
-  if (concentration !== undefined) filter['duration.concentration'] = booleanQuery(concentration, 'concentration');
+  const ritual = queryBoolean(query, 'ritual');
+  if (ritual !== undefined) filter.ritual = ritual;
+  const concentration = queryBoolean(query, 'concentration');
+  if (concentration !== undefined) filter['duration.concentration'] = concentration;
 
-  const powers = await Power.find(filter).sort({ tier: 1, name: 1 });
+  const named = { select: 'name', options: { skipPopulation: true } };
+  const result = await findList<StoredPowerRow>(Power, filter, list, (where) =>
+    Power.find(
+      where,
+      'name slug tier powerSystem category castingTime range area duration ritual components.component roles subroles images',
+      { skipPopulation: true }
+    )
+      .populate({ path: 'roles subroles', ...named })
+      .lean()
+  );
 
-  sendList(res, powers);
+  // The words the rows share, once each: their power systems (names, words,
+  // categories, component abbreviations), time units and area shapes
+  const distinct = (ids: Array<Types.ObjectId | undefined>) => [...new Set(ids.filter(Boolean).map(String))];
+  const [powerSystems, terms]: [PowerSystemRow[], Array<Named & { timeKind?: string }>] = await Promise.all([
+    PowerSystem.find(
+      { _id: { $in: distinct(result.records.map((power) => power.powerSystem)) } },
+      'name slug labels rules categories._id categories.name components._id components.abbreviation',
+      { skipPopulation: true }
+    )
+      .sort({ order: 1, name: 1 })
+      .lean(),
+    SystemListItem.find(
+      {
+        _id: {
+          $in: distinct(result.records.flatMap((power) => [power.castingTime.unit, power.duration.unit, power.area?.shape]))
+        }
+      },
+      'name timeKind',
+      { skipPopulation: true }
+    )
+      .sort({ kind: 1, order: 1 })
+      .lean()
+  ]);
+  const abbreviations = new Map(
+    powerSystems.flatMap((entry) => entry.components.map((component) => [String(component._id), component.abbreviation] as const))
+  );
+
+  const records = result.records.map((power) => ({
+    id: String(power._id),
+    name: power.name,
+    slug: power.slug,
+    tier: power.tier,
+    powerSystem: power.powerSystem,
+    category: power.category,
+    castingTime: power.castingTime,
+    range: power.range,
+    area: power.area,
+    duration: power.duration,
+    ritual: power.ritual,
+    components: power.components.flatMap((use) => abbreviations.get(String(use.component)) ?? []),
+    roles: byName(power.roles),
+    subroles: byName(power.subroles),
+    imageId: firstImageId(power.images)
+  }));
+
+  sendListResult(res, { ...result, records }, {
+    included: {
+      powerSystems: powerSystems.map(({ _id, name, slug, labels, rules, categories }) => ({ id: _id, name, slug, labels, rules, categories })),
+      terms
+    }
+  });
 });
 
 exports.getPower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

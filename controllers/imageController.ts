@@ -8,7 +8,6 @@ const Image = require('../models/imageModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-const APIFeatures = require('../utils/apiFeatures');
 import {
   IMAGE_MEDIA_DIR,
   IMAGE_RESIZE_CONFIG,
@@ -18,7 +17,8 @@ import {
 } from '../utils/mediaFiles';
 import { findMediaUsers, IMAGE_REFERENCES } from '../utils/mediaRefs';
 import { isHexId } from '../utils/objectId';
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
 
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
@@ -132,26 +132,58 @@ exports.uploadImage = catchAsync(
   }
 );
 
-// Get all images for media library (with pagination, search, filtering)
-exports.getAllImages = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const { systemId, ...otherQuery } = req.query;
+const IMAGE_LIST: ListOptions = {
+  sortFields: { uploadedAt: 'uploadedAt', originalName: 'originalName' },
+  defaultSort: { uploadedAt: -1 },
+  // An image has no name: its file names, alt text and description
+  searchFields: ['originalName', 'filename', 'alt', 'description']
+};
 
-    // Build base query - filter by system if provided
-    let baseQuery = systemId ? Image.find({ system: systemId }) : Image.find();
+// ?name= as a whole number, or undefined
+const pixels = (query: Record<string, unknown>, name: string): number | undefined => {
+  const value = queryText(query, name);
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) throw new AppError(`${name} must be a whole number of pixels`, 400);
+  return Number(value);
+};
 
-    // Build query with features (excluding systemId from query params to avoid conflicts)
-    const features = new APIFeatures(baseQuery, otherQuery)
-      .filter()
-      .sort()
-      .limitFields()
-      .paginate();
+/**
+ * GET /images: the media library, newest first. Filters: ?systemId=,
+ * ?tags= (comma-separated, any of them), ?mimetype=, ?minWidth=,
+ * ?maxWidth=, ?minHeight= and ?maxHeight=, beside ?search= (file names, alt
+ * text and description), ?sort=, ?limit= and ?page=.
+ */
+exports.getAllImages = catchAsync(async (req: Request, res: Response) => {
+  const query = req.query as Record<string, unknown>;
+  const list = parseListQuery(query, IMAGE_LIST);
+  const filter: Record<string, unknown> = {};
 
-    const images = await features.query;
-
-    sendList(res, images);
+  const systemId = queryText(query, 'systemId');
+  if (systemId !== undefined) {
+    if (!isHexId(systemId)) throw new AppError('systemId must be a system id', 400);
+    filter.system = systemId;
   }
-);
+  const tags = queryText(query, 'tags');
+  if (tags !== undefined) filter.tags = { $in: tags.split(',').map((tag) => tag.trim()).filter(Boolean) };
+  const mimetype = queryText(query, 'mimetype');
+  if (mimetype !== undefined) {
+    const mimetypes = Object.values(IMAGE_FORMATS).map((format) => format.mimetype);
+    if (!mimetypes.includes(mimetype)) throw new AppError(`mimetype must be one of ${mimetypes.join(', ')}`, 400);
+    filter.mimetype = mimetype;
+  }
+  for (const side of ['width', 'height'] as const) {
+    const label = side.charAt(0).toUpperCase() + side.slice(1);
+    const min = pixels(query, `min${label}`);
+    const max = pixels(query, `max${label}`);
+    if (min !== undefined || max !== undefined) {
+      filter[`dimensions.${side}`] = { ...(min !== undefined && { $gte: min }), ...(max !== undefined && { $lte: max }) };
+    }
+  }
+
+  const result = await findList(Image, filter, list, (where) => Image.find(where));
+
+  sendListResult(res, result);
+});
 
 // Get single image
 exports.getImage = catchAsync(
@@ -225,72 +257,5 @@ exports.deleteImage = catchAsync(
     await Image.findByIdAndDelete(req.params.id);
 
     sendDeleted(res);
-  }
-);
-
-// Search images (additional endpoint for advanced search)
-exports.searchImages = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
-    const {
-      q,
-      tags,
-      mimetype,
-      minWidth,
-      maxWidth,
-      minHeight,
-      maxHeight,
-      systemId
-    } = req.query;
-
-    const searchQuery: any = {};
-
-    // Filter by system if provided
-    if (systemId) {
-      searchQuery.system = systemId;
-    }
-
-    // Text search across filename, originalName, description, alt
-    if (q) {
-      searchQuery.$or = [
-        { filename: { $regex: q, $options: 'i' } },
-        { originalName: { $regex: q, $options: 'i' } },
-        { description: { $regex: q, $options: 'i' } },
-        { alt: { $regex: q, $options: 'i' } }
-      ];
-    }
-
-    // Tag search
-    if (tags) {
-      const tagArray = typeof tags === 'string' ? tags.split(',') : tags;
-      searchQuery.tags = { $in: tagArray };
-    }
-
-    // Mimetype filter
-    if (mimetype) {
-      searchQuery.mimetype = { $regex: mimetype, $options: 'i' };
-    }
-
-    // Dimension filters
-    if (minWidth || maxWidth) {
-      searchQuery['dimensions.width'] = {};
-      if (minWidth)
-        searchQuery['dimensions.width'].$gte = parseInt(minWidth as string);
-      if (maxWidth)
-        searchQuery['dimensions.width'].$lte = parseInt(maxWidth as string);
-    }
-
-    if (minHeight || maxHeight) {
-      searchQuery['dimensions.height'] = {};
-      if (minHeight)
-        searchQuery['dimensions.height'].$gte = parseInt(minHeight as string);
-      if (maxHeight)
-        searchQuery['dimensions.height'].$lte = parseInt(maxHeight as string);
-    }
-
-    const images = await Image.find(searchQuery)
-      .sort({ uploadedAt: -1 })
-      .limit(50);
-
-    sendList(res, images);
   }
 );

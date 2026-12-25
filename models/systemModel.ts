@@ -200,11 +200,6 @@ const systemSchema = new Schema<SystemDocument>(
       type: systemIntroductionSchema,
       default: () => ({})
     },
-    character: {
-      type: Schema.Types.ObjectId,
-      ref: 'SystemCharacter',
-      required: false // Will be created in pre-save hook
-    },
     gameplay: {
       type: systemGameplaySchema,
       default: () => ({})
@@ -235,29 +230,10 @@ const systemSchema = new Schema<SystemDocument>(
 systemSchema.pre('validate', setSlug);
 systemSchema.pre('findOneAndUpdate', setSlug);
 
-// A new system gets its SystemCharacter (isNew is Mongoose's flag for an unsaved document)
-systemSchema.pre('save', async function(this: mongoose.HydratedDocument<SystemDocument>, next: () => void) {
-  if (this.isNew && !this.character) {
-    try {
-      const SystemCharacter = mongoose.model('SystemCharacter');
-      const newSystemCharacter = await SystemCharacter.create({
-        name: `${this.name} System Character`
-      });
-      this.character = newSystemCharacter._id;
-    } catch (err) {
-      throw err;
-    }
-  }
-  next();
-});
-
 systemSchema.pre(/^find/, function(this: any, next: () => void) {
   if (this.options.skipPopulation) return next();
 
   this.populate({
-    path: 'character',
-    select: '-__v'
-  }).populate({
     path: 'gameplay.abilities',
     select: 'name description abbr system order',
     options: { sort: { order: 1 } }

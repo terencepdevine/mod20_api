@@ -3,7 +3,8 @@ import mongoose, { ClientSession, Model, Types } from 'mongoose';
 import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { findItemsInUse, ItemReference } from '../utils/systemListRefs';
 import { parseRichText } from '../utils/richText';
-import { sendDeleted, sendItem, sendList } from '../utils/respond';
+import { sendDeleted, sendItem } from '../utils/respond';
+import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
 
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
@@ -59,13 +60,12 @@ export const systemScopedHandlers = <TDoc>(
   };
 
   return {
+    // In order then by name, with ?search=, ?sort= (order, name), ?limit= and ?page=
     getAll: catchAsync(async (req: Request, res: Response) => {
-      const docs = await EntityModel.find({ system: await findSystemId(req) }).sort({
-        order: 1,
-        name: 1
-      });
+      const list = parseListQuery(req.query as Record<string, unknown>, ORDERED_LIST);
+      const result = await findList(EntityModel, { system: await findSystemId(req) }, list, (where) => EntityModel.find(where));
 
-      sendList(res, docs);
+      sendListResult(res, result);
     }),
 
     getOne: catchAsync(async (req: Request, res: Response, next: NextFunction) => {

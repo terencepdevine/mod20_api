@@ -10,7 +10,14 @@ const catchAsync = require('../utils/catchAsync');
 import { PDF_LIBRARY_DIR, removePdfFile, uploadBaseName } from '../utils/mediaFiles';
 import { findMediaUsers, PDF_REFERENCES } from '../utils/mediaRefs';
 import { isHexId } from '../utils/objectId';
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
+
+const PDF_LIST: ListOptions = {
+  sortFields: { uploadedAt: 'uploadedAt', originalName: 'originalName' },
+  defaultSort: { uploadedAt: -1 },
+  searchFields: ['originalName', 'filename']
+};
 
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
@@ -80,9 +87,11 @@ exports.getPdfsBySystem = catchAsync(
       return next(new AppError('System ID is required', 400));
     }
 
-    const pdfs = await Pdf.find({ system: systemId }).sort({ uploadedAt: -1 });
+    // Newest first, with ?search= (file names), ?sort=, ?limit= and ?page=
+    const list = parseListQuery(req.query as Record<string, unknown>, PDF_LIST);
+    const result = await findList(Pdf, { system: systemId }, list, (where) => Pdf.find(where));
 
-    sendList(res, pdfs);
+    sendListResult(res, result);
   }
 );
 

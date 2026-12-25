@@ -12,7 +12,8 @@ const Feature = require('../models/featureModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Subrole routes are nested under /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles
 
@@ -78,11 +79,36 @@ const assertNameFree = async (
   if (clash) throw new AppError(`"${role.name}" already has a subrole named "${clash.name}"`, 400);
 };
 
+const SUBROLE_LIST: ListOptions = { sortFields: { name: 'name' }, defaultSort: { name: 1 } };
+
+interface StoredSubroleRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  role: unknown;
+  casting: Array<{ powerSystem: Types.ObjectId }>;
+  images?: Array<{ imageId: string; orderby: number }>;
+}
+
+/**
+ * GET /roles/:sectionSlug/subroles: summaries (SubroleListSummary), by
+ * name, with ?search=, ?sort=, ?limit= and ?page=
+ */
 exports.getSubroles = catchAsync(async (req: Request, res: Response) => {
   const { role } = await findRole(req);
-  const subroles = await Subrole.find({ role: role._id }).sort('name');
+  const list = parseListQuery(req.query as Record<string, unknown>, SUBROLE_LIST);
+  const result = await findList<StoredSubroleRow>(Subrole, { role: role._id }, list, (where) =>
+    Subrole.find(where, 'name slug role casting.powerSystem images', { skipPopulation: true })
+      .populate({ path: 'role', select: 'name slug', options: { skipPopulation: true } })
+      .lean()
+  );
+  const records = result.records.map(({ casting, images, ...subrole }) => ({
+    ...subrole,
+    powerSystems: casting.map((entry) => String(entry.powerSystem)),
+    imageId: firstImageId(images)
+  }));
 
-  sendList(res, subroles);
+  sendListResult(res, { ...result, records });
 });
 
 exports.getSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

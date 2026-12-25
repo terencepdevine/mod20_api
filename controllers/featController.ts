@@ -12,7 +12,8 @@ const System = require('../models/systemModel');
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, firstImageId, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
 
 // Feat routes are nested under /api/v1/systems/:systemSlug/feats
 
@@ -50,17 +51,31 @@ const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined
 // A Mongo update for parsed input; $unset only when something is cleared
 const toUpdate = ({ $set, $unset }: FeatChanges) => ({ $set, ...(Object.keys($unset).length && { $unset }) });
 
+const FEAT_LIST: ListOptions = { sortFields: { name: 'name' }, defaultSort: { name: 1 } };
+
+interface StoredFeatRow {
+  _id: Types.ObjectId;
+  name: string;
+  slug: string;
+  category: unknown;
+  prerequisites?: Record<string, unknown>;
+  repeatable: boolean;
+  images: Array<{ imageId: string; orderby: number }>;
+}
+
 /**
- * GET /feats, sorted by name. ?category= narrows to one category, by its
- * slug ("origin") or id.
+ * GET /feats: summaries (FeatListSummary), by name. ?category= narrows to
+ * one category, by its slug ("origin") or id, beside ?search=, ?sort=,
+ * ?limit= and ?page=.
  */
 exports.getAllFeats = catchAsync(async (req: Request, res: Response) => {
   const systemId = await findSystemId(req);
-  const { category } = req.query;
+  const query = req.query as Record<string, unknown>;
+  const list = parseListQuery(query, FEAT_LIST);
+  const category = queryText(query, 'category');
 
   let categoryId: Types.ObjectId | undefined;
   if (category !== undefined) {
-    if (typeof category !== 'string' || !category) throw new AppError('category must be a feat category', 400);
     const found = await SystemListItem.findOne(
       {
         system: systemId,
@@ -73,9 +88,24 @@ exports.getAllFeats = catchAsync(async (req: Request, res: Response) => {
     categoryId = found._id;
   }
 
-  const feats = await Feat.find({ system: systemId, ...(categoryId && { category: categoryId }) }).sort('name');
+  const filter = { system: systemId, ...(categoryId && { category: categoryId }) };
+  const named = { select: 'name', options: { skipPopulation: true } };
+  const result = await findList<StoredFeatRow>(Feat, filter, list, (where) =>
+    Feat.find(where, 'name slug category prerequisites repeatable images', { skipPopulation: true })
+      .populate({ path: 'category', select: 'name slug', options: { skipPopulation: true } })
+      .populate({ path: 'prerequisites.proficiencies', ...named })
+      .populate({ path: 'prerequisites.abilityScores.abilities', select: 'name abbr', options: { skipPopulation: true } })
+      .populate({ path: 'prerequisites.feats', select: 'name slug', options: { skipPopulation: true } })
+      .lean()
+  );
+  // A feat with no prerequisites is stored without them
+  const records = result.records.map(({ images, prerequisites, ...feat }) => ({
+    ...feat,
+    prerequisites: prerequisites ?? {},
+    imageId: firstImageId(images)
+  }));
 
-  sendList(res, feats);
+  sendListResult(res, { ...result, records });
 });
 
 exports.getFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {

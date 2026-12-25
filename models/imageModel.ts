@@ -81,11 +81,11 @@ imageSchema.virtual('filePath').get(function(this: any) {
   return `/public/img/media/${this.filename}`;
 });
 
-// Index for better search performance
-imageSchema.index({ filename: 1 });
+// Lookups by filename use the field's unique index; tag and date filters
 imageSchema.index({ tags: 1 });
 imageSchema.index({ uploadedAt: -1 });
-imageSchema.index({ system: 1 }); // Index for system-specific queries
+// A system's media library, newest first (also serves system-only lookups)
+imageSchema.index({ system: 1, uploadedAt: -1 });
 
 const Image: Model<ImageType> = mongoose.model<ImageType>('Image', imageSchema);
 

@@ -59,8 +59,8 @@ const languageSchema = new Schema<LanguageDocument>({
 
 // Add compound unique index for slug + system (slugs must be unique within a system)
 languageSchema.index({ slug: 1, system: 1 }, { unique: true });
-// Add index for performance (but not unique to allow duplicate names)
-languageSchema.index({ name: 1, system: 1 });
+// A system's languages in order then by name (lists, search); not unique
+languageSchema.index({ system: 1, order: 1, name: 1 });
 
 // Add slug generation middleware
 languageSchema.pre('validate', setSlug);

@@ -6,7 +6,8 @@ import { parseRichText } from '../utils/richText';
 const Track = require('../models/trackModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-import { sendItem, sendList, sendDeleted } from '../utils/respond';
+import { sendItem, sendDeleted } from '../utils/respond';
+import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
 
 // Track fields a request may set; slug comes from the name, system from the URL
 const TRACK_FIELDS = ['name', 'description', 'min', 'max', 'start', 'direction', 'thresholds', 'order'] as const;
@@ -98,9 +99,11 @@ const findTrackBySlug = async (req: Request, options: { skipPopulation?: boolean
 // GET /systems/:systemSlug/tracks
 exports.getTracks = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const tracks = await Track.find({ system: await findSystemId(req) }).sort({ order: 1 });
+    // In order, with ?search=, ?sort= (order, name), ?limit= and ?page=
+    const list = parseListQuery(req.query as Record<string, unknown>, ORDERED_LIST);
+    const result = await findList(Track, { system: await findSystemId(req) }, list, (where) => Track.find(where));
 
-    sendList(res, tracks);
+    sendListResult(res, result);
   }
 );
 

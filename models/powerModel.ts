@@ -160,7 +160,14 @@ const powerSchema = new Schema<PowerDocument>(
 
 // Slugs are unique within a game system: every lookup is by { slug, system }
 powerSchema.index({ slug: 1, system: 1 }, { unique: true });
+// Lists: one power system's powers by tier then name (the usual order), or
+// every power's; by name; and the role, subrole and category filters
 powerSchema.index({ system: 1, powerSystem: 1, tier: 1, name: 1 });
+powerSchema.index({ system: 1, tier: 1, name: 1 });
+powerSchema.index({ system: 1, name: 1 });
+powerSchema.index({ system: 1, roles: 1 });
+powerSchema.index({ system: 1, subroles: 1 });
+powerSchema.index({ system: 1, powerSystem: 1, category: 1 });
 
 powerSchema.pre('validate', setSlug);
 powerSchema.pre('findOneAndUpdate', setSlug);

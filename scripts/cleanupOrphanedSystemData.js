@@ -6,7 +6,8 @@ const connectDB = require('./connectDB');
  *
  * Deletes records whose `system` no longer exists (races, roles, traits,
  * abilities, skills, languages, features, list items, images, PDFs), the files
- * of those images and PDFs, and system-characters no system points to.
+ * of those images and PDFs. (Leftover system characters are removed by
+ * removeSystemCharacters.js.)
  * Data of existing systems is never touched.
  *
  * Uses the compiled media helpers, so run `npm run build` first.
@@ -45,7 +46,7 @@ async function cleanupOrphanedSystemData() {
       }
     }
 
-    const systems = await db.collection('systems').find({}, { projection: { name: 1, character: 1 } }).toArray();
+    const systems = await db.collection('systems').find({}, { projection: { name: 1 } }).toArray();
     const systemIds = systems.map((system) => system._id);
     console.log(`Existing systems: ${systems.map((system) => system.name).join(', ')}\n`);
 
@@ -69,12 +70,6 @@ async function cleanupOrphanedSystemData() {
       await db.collection('images').deleteMany(orphanFilter);
       await db.collection('pdfs').deleteMany(orphanFilter);
     }
-
-    const usedCharacterIds = systems.map((system) => system.character).filter(Boolean);
-    const characterFilter = { _id: { $nin: usedCharacterIds } };
-    const characters = await db.collection('systemcharacters').countDocuments(characterFilter);
-    console.log(`systemcharacters: ${characters} not used by any system`);
-    if (apply && characters) await db.collection('systemcharacters').deleteMany(characterFilter);
 
     console.log(apply ? '\nOrphans deleted.' : '\nNothing changed (dry run).');
     process.exit(0);

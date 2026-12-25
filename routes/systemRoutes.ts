@@ -21,7 +21,6 @@ const router = express.Router();
 router
   .route('/:systemSlug/navigation')
   .get(systemController.getSystemNavigation);
-router.route('/:systemSlug/character').get(systemController.getSystemCharacter);
 
 router
   .route('/:systemSlug/introduction')
