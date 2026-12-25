@@ -89,6 +89,36 @@ it('fixImageRecords corrects stored sizes and lists missing files (prompt 1)', a
   expect(fs.existsSync(path.join(mediaDir, 'real.png'))).toBe(true);
 });
 
+it('convertTraitUses turns old trait uses into a feature\'s uses', async () => {
+  const races = mongoose.connection.collection('races');
+  const traitId = new mongoose.Types.ObjectId();
+  const otherId = new mongoose.Types.ObjectId();
+  await mongoose.connection.collection('traits').insertOne({ _id: traitId, name: 'Breath Weapon', system: new mongoose.Types.ObjectId(system.id) });
+  const { insertedId } = await races.insertOne({
+    name: 'Old Dragonborn',
+    system: new mongoose.Types.ObjectId(system.id),
+    traits: [
+      { trait: traitId, uses: { amount: 'proficiencyBonus', recharge: 'longRest' } },
+      { trait: otherId, uses: { amount: 2, recharge: 'shortRest' } },
+      { trait: new mongoose.Types.ObjectId() }
+    ]
+  });
+
+  const dry = runScript('convertTraitUses.js');
+  expect(dry).toMatch(/Old Dragonborn: Breath Weapon: "proficiencyBonus" -> \{"type":"proficiencyBonus"\}/);
+  expect(dry).toMatch(/2 trait use\(s\) to convert/);
+  expect((await races.findOne({ _id: insertedId }))?.traits[0].uses.amount).toBe('proficiencyBonus');
+
+  runScript('convertTraitUses.js', true);
+  const traits = (await races.findOne({ _id: insertedId }))?.traits;
+  expect(traits.map((link: { uses?: unknown }) => link.uses)).toEqual([
+    { amount: { type: 'proficiencyBonus' }, recharge: 'longRest' },
+    { amount: { type: 'fixed', value: 2 }, recharge: 'shortRest' },
+    undefined
+  ]);
+  expect(runScript('convertTraitUses.js')).toMatch(/0 trait use\(s\) to convert/);
+});
+
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
   const systems = mongoose.connection.collection('systems');
   const characterId = new mongoose.Types.ObjectId();

@@ -1,5 +1,11 @@
 import mongoose, { Schema, Types } from 'mongoose';
-import { ProficiencyGrant, RaceFields, RaceLineageLevel, RaceSenseLink, RaceTraitLink, TraitUsesAmount } from '@mod20/types';
+import { ProficiencyGrant, RaceFields, RaceLineageLevel, RaceSenseLink, RaceTraitLink } from '@mod20/types';
+import {
+  featureChoicePopulates,
+  featureChoiceSchema,
+  featureUsesPopulates,
+  featureUsesSchema
+} from './schemas/featureChoiceSchema';
 import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
 import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchema';
 import { StoredPowerGrant } from '../utils/powerGrants';
@@ -110,31 +116,11 @@ const raceTraitSchema = new Schema(
         message: 'A trait level must be a whole number'
       }
     },
-    uses: {
-      type: new Schema(
-        {
-          amount: {
-            type: Schema.Types.Mixed,
-            required: true,
-            validate: {
-              validator: (amount: TraitUsesAmount) =>
-                amount === 'proficiencyBonus' || (Number.isInteger(amount) && (amount as number) >= 1),
-              message: "Trait uses must be a whole number of at least 1, or 'proficiencyBonus'"
-            }
-          },
-          recharge: {
-            type: String,
-            required: true,
-            enum: {
-              values: ['shortRest', 'longRest'],
-              message: "Trait uses must recharge on 'shortRest' or 'longRest'"
-            }
-          }
-        },
-        { _id: false }
-      ),
-      default: undefined
-    }
+    // A feature's uses (FeatureUses): amounts can't count a column (a race
+    // has no class table)
+    uses: { type: featureUsesSchema, default: undefined },
+    // Choices with a feature's shape (Breath Weapon's damage type)
+    choices: { type: [featureChoiceSchema], default: [] }
   },
   { _id: false }
 );
@@ -181,6 +167,11 @@ const raceLineageOptionSchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 80 },
     description: { type: String, trim: true, maxlength: 500 },
+    // The option's mechanics (RaceLineageOption): its senses and movement
+    // replace the race's own of the same type
+    resistances: { type: [raceDefenseSchema('damageType')], default: [] },
+    senses: { type: [raceSenseSchema], default: [] },
+    movement: { type: [raceMovementSchema], default: [] },
     levels: {
       type: [
         new Schema(
@@ -199,10 +190,13 @@ const raceLineageOptionSchema = new Schema(
   },
   virtualIds
 );
+addProficiencyGrants(raceLineageOptionSchema, 'proficiencies');
 const raceLineageSchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 80 },
     description: { type: String, trim: true },
+    // The abilities the player picks the lineage's spellcasting ability from
+    castingAbilities: { type: [{ type: Schema.Types.ObjectId, ref: 'Ability' }], default: [] },
     options: { type: [raceLineageOptionSchema], default: [] }
   },
   virtualIds
@@ -470,7 +464,21 @@ raceSchema.pre(/^find/, function(this: any, next: () => void) {
   })
     .populate(featGrantPopulates('traits.featGrants'))
     .populate(powerGrantPopulates('traits.powerGrants'))
+    .populate(featureUsesPopulates('traits.uses'))
+    .populate(featureChoicePopulates('traits.choices'))
     .populate(powerGrantPopulates('lineages.options.levels.powerGrants'))
+    // Lineage options' mechanics and the lineage's casting abilities
+    // Stored in the system's order (parseRaceLineages)
+    .populate({ path: 'lineages.castingAbilities', select: 'name abbr description order' })
+    .populate({
+      path: 'lineages.options.resistances.damageType lineages.options.senses.sense lineages.options.movement.movementType',
+      select: '-__v'
+    })
+    .populate({
+      path: 'lineages.options.proficiencies.options lineages.options.proficiencies.group',
+      select: 'name description',
+      options: { skipPopulation: true }
+    })
     .populate({ path: 'parentRace', select: 'name slug', options: summaryOptions })
     // parentRace is selected so the virtual can match subraces to this race
     .populate({ path: 'subraces', select: 'name slug parentRace', options: summaryOptions });

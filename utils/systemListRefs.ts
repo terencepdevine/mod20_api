@@ -48,8 +48,15 @@ const BACKGROUND_PROFICIENCIES: ItemReference = {
   path: 'proficiencies.options',
   usedBy: 'backgrounds'
 };
+// Choice options and lineage options grant proficiencies too
+const OPTION_PROFICIENCY_PLACES = [
+  { modelName: 'Feature', prefix: 'choices.options.proficiencies', usedBy: 'feature options' },
+  { modelName: 'Race', prefix: 'traits.choices.options.proficiencies', usedBy: 'race trait options' },
+  { modelName: 'Race', prefix: 'lineages.options.proficiencies', usedBy: 'race lineage options' }
+];
 // Everything that grants proficiencies
 const PROFICIENCY_GRANTS: ItemReference[] = [
+  ...OPTION_PROFICIENCY_PLACES.map(({ modelName, prefix, usedBy }) => ({ modelName, path: `${prefix}.options`, usedBy })),
   RACE_TRAIT_PROFICIENCIES,
   ROLE_PROFICIENCIES,
   ROLE_MULTICLASS_PROFICIENCIES,
@@ -74,8 +81,19 @@ const PROFICIENCY_GRANT_GROUPS: ItemReference[] = [
   { modelName: 'Feature', path: 'proficiencies.group', usedBy: 'features' },
   { modelName: 'Feat', path: 'proficiencies.group', usedBy: 'feats' },
   { modelName: 'Background', path: 'proficiencies.group', usedBy: 'backgrounds' },
-  { modelName: 'System', path: 'gameplay.startingLanguages.group', usedBy: 'the system (starting languages)' }
+  { modelName: 'System', path: 'gameplay.startingLanguages.group', usedBy: 'the system (starting languages)' },
+  ...OPTION_PROFICIENCY_PLACES.map(({ modelName, prefix, usedBy }) => ({ modelName, path: `${prefix}.group`, usedBy }))
 ];
+// Everywhere feat grants are stored, by the query path to the grants
+const FEAT_GRANT_PLACES = [
+  { modelName: 'Feature', prefix: 'featGrants', usedBy: 'features (feat grants)' },
+  { modelName: 'Feature', prefix: 'choices.options.featGrants', usedBy: 'feature options (feat grants)' },
+  { modelName: 'Race', prefix: 'traits.featGrants', usedBy: 'race traits (feat grants)' },
+  { modelName: 'Race', prefix: 'traits.choices.options.featGrants', usedBy: 'race trait options (feat grants)' },
+  { modelName: 'Background', prefix: 'featGrants', usedBy: 'backgrounds (feat grants)' }
+];
+const featGrantReferences = (field: string): ItemReference[] =>
+  FEAT_GRANT_PLACES.map(({ modelName, prefix, usedBy }) => ({ modelName, path: `${prefix}.${field}`, usedBy }));
 // Weapon, armor or tool proficiencies a feat needs ("Medium Armor training")
 const FEAT_PREREQUISITE_PROFICIENCIES: ItemReference = {
   modelName: 'Feat',
@@ -91,13 +109,20 @@ const FEAT_PREREQUISITE_PROFICIENCIES: ItemReference = {
 export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
   'creature-types': [{ modelName: 'Race', path: 'creatureType', usedBy: 'races' }],
   sizes: [{ modelName: 'Race', path: 'size.options', usedBy: 'races' }],
-  'movement-types': [{ modelName: 'Race', path: 'movement.movementType', usedBy: 'races' }],
-  'sense-types': [{ modelName: 'Race', path: 'senses.sense', usedBy: 'races' }],
+  'movement-types': [
+    { modelName: 'Race', path: 'movement.movementType', usedBy: 'races' },
+    { modelName: 'Race', path: 'lineages.options.movement.movementType', usedBy: 'race lineage options (movement)' }
+  ],
+  'sense-types': [
+    { modelName: 'Race', path: 'senses.sense', usedBy: 'races' },
+    { modelName: 'Race', path: 'lineages.options.senses.sense', usedBy: 'race lineage options (senses)' }
+  ],
   'damage-types': [
     { modelName: 'Equipment', path: 'weapon.damage.damageType', usedBy: 'weapons' },
     { modelName: 'Race', path: 'resistances.damageType', usedBy: 'race resistances' },
     { modelName: 'Race', path: 'immunities.damageType', usedBy: 'race immunities' },
     { modelName: 'Race', path: 'vulnerabilities.damageType', usedBy: 'race vulnerabilities' },
+    { modelName: 'Race', path: 'lineages.options.resistances.damageType', usedBy: 'race lineage options (resistances)' },
     { modelName: 'Power', path: 'damageTypes', usedBy: 'powers' }
   ],
   conditions: [
@@ -135,9 +160,7 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
   ],
   'feat-categories': [
     { modelName: 'Feat', path: 'category', usedBy: 'feats' },
-    { modelName: 'Feature', path: 'featGrants.categories', usedBy: 'features (feat grants)' },
-    { modelName: 'Race', path: 'traits.featGrants.categories', usedBy: 'race traits (feat grants)' },
-    { modelName: 'Background', path: 'featGrants.categories', usedBy: 'backgrounds (feat grants)' }
+    ...featGrantReferences('categories')
   ],
   'language-categories': [{ modelName: 'Language', path: 'category', usedBy: 'languages' }, ...PROFICIENCY_GRANT_GROUPS],
   'time-units': [
@@ -159,9 +182,7 @@ export const LANGUAGE_REFERENCES: ItemReference[] = [...PROFICIENCY_GRANTS, SYST
  */
 export const FEAT_REFERENCES: ItemReference[] = [
   { modelName: 'Feat', path: 'prerequisites.feats', usedBy: 'feats (prerequisites)' },
-  { modelName: 'Feature', path: 'featGrants.feats', usedBy: 'features (feat grants)' },
-  { modelName: 'Race', path: 'traits.featGrants.feats', usedBy: 'race traits (feat grants)' },
-  { modelName: 'Background', path: 'featGrants.feats', usedBy: 'backgrounds (feat grants)' }
+  ...featGrantReferences('feats')
 ];
 
 /**
@@ -195,9 +216,12 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Feature', path: 'uses.shortRestRegain.ability', usedBy: 'features (short rest regain)' },
   { modelName: 'Feature', path: 'choices.count.ability', usedBy: 'features (choice counts)' },
   { modelName: 'Feature', path: 'weaponMastery.count.ability', usedBy: 'features (weapon mastery)' },
-  { modelName: 'Feature', path: 'featGrants.count.ability', usedBy: 'features (feat grants)' },
-  { modelName: 'Race', path: 'traits.featGrants.count.ability', usedBy: 'race traits (feat grants)' },
-  { modelName: 'Background', path: 'featGrants.count.ability', usedBy: 'backgrounds (feat grants)' },
+  ...featGrantReferences('count.ability'),
+  // Race traits: uses and choice counts (a feature's), lineages: casting abilities
+  { modelName: 'Race', path: 'traits.uses.amount.ability', usedBy: 'race traits (uses)' },
+  { modelName: 'Race', path: 'traits.uses.shortRestRegain.ability', usedBy: 'race traits (short rest regain)' },
+  { modelName: 'Race', path: 'traits.choices.count.ability', usedBy: 'race traits (choice counts)' },
+  { modelName: 'Race', path: 'lineages.castingAbilities', usedBy: 'race lineages (casting abilities)' },
   { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
   { modelName: 'Feat', path: 'abilityScoreIncrease.abilities', usedBy: 'feats (ability score increases)' },
   { modelName: 'Feat', path: 'prerequisites.abilityScores.abilities', usedBy: 'feats (prerequisites)' },

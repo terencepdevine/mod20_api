@@ -221,6 +221,34 @@ const FEATURE_CHOICE_OPTIONS: LevelUsage = {
   }
 };
 
+// Choice options of race traits
+const RACE_TRAIT_CHOICE_OPTIONS: LevelUsage = {
+  label: 'Race trait choice options',
+  findAbove: async (systemId, maxLevel) => {
+    const races: Array<{
+      name: string;
+      traits: Array<{ trait: Types.ObjectId; choices?: Array<{ name: string; options: Array<{ name: string; minLevel?: number }> }> }>;
+    }> = await Race.find(
+      { system: systemId, 'traits.choices.options.minLevel': { $gt: maxLevel } },
+      'name traits.trait traits.choices.name traits.choices.options.name traits.choices.options.minLevel',
+      { skipPopulation: true }
+    ).lean();
+    if (!races.length) return [];
+    const traitName = nameById(
+      await Trait.find({ _id: { $in: races.flatMap((race) => race.traits.map((link) => link.trait)) } }, 'name').lean()
+    );
+    return races.flatMap((race) =>
+      race.traits.flatMap((link) =>
+        (link.choices ?? []).flatMap((choice) =>
+          choice.options
+            .filter((option) => (option.minLevel ?? 0) > maxLevel)
+            .map((option) => `${race.name}: ${traitName(link.trait)}, ${choice.name}, "${option.name}" (level ${option.minLevel})`)
+        )
+      )
+    );
+  }
+};
+
 // Feats that need a minimum level ("Level 4+")
 const FEAT_PREREQUISITE_LEVELS: LevelUsage = {
   label: 'Feat prerequisites',
@@ -248,6 +276,7 @@ const LEVEL_USAGES: LevelUsage[] = [
   ROLE_FEATURES,
   SUBROLE_FEATURES,
   FEATURE_CHOICE_OPTIONS,
+  RACE_TRAIT_CHOICE_OPTIONS,
   FEAT_PREREQUISITE_LEVELS,
   RACE_TRAITS,
   RACE_LINEAGE_OPTIONS
