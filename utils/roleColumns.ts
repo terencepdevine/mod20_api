@@ -1,7 +1,11 @@
 import { Types } from 'mongoose';
 import { RoleColumnFormat } from '@mod20/types';
 
-const AppError = require('./appError');
+import AppError = require('./appError');
+import { escapeRegex } from './listQuery';
+import { FieldError } from './fieldErrors';
+import { isHexId } from './objectId';
+import { TempKeys } from './tempKeys';
 
 export const ROLE_COLUMN_FORMATS: RoleColumnFormat[] = ['number', 'dice', 'bonus', 'distance', 'text'];
 export const MAX_ROLE_COLUMNS = 10;
@@ -19,15 +23,13 @@ export interface RoleColumnSaveData {
   values: string[];
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
  * A distance in the system's unit ("10 ft"), as stored, or null when it
  * isn't one. The unit can follow with or without a space and end with a
  * period ("10ft", "10 ft.").
  */
 export const parseDistance = (value: string, unit: string): string | null => {
-  const match = new RegExp(`^(\\d{1,5})\\s*${escapeRegExp(unit)}\\.?$`, 'i').exec(value);
+  const match = new RegExp(`^(\\d{1,5})\\s*${escapeRegex(unit)}\\.?$`, 'i').exec(value);
   return match ? `${Number(match[1])} ${unit}` : null;
 };
 
@@ -61,14 +63,17 @@ const formatHint = (format: RoleColumnFormat, distanceUnit: string): string =>
  * ready to store, in the order sent. At most MAX_ROLE_COLUMNS; names 1-40
  * characters and unique within the role (ignoring case); one value per level
  * up to maxLevel, each valid for the column's format or "" for none. An id
- * keeps an existing column, so it must be one of existingIds. Distances use
- * the system's distance unit abbreviation (distanceUnit).
+ * keeps an existing column, so it must be one of existingIds; a new column's
+ * key (newIds, from assignTempKeys) gives it its id. Distances use the
+ * system's distance unit abbreviation (distanceUnit). Every problem is
+ * reported, each at its path ("2.values.4").
  */
 export const parseRoleColumns = (
   raw: unknown,
   maxLevel: number,
   existingIds: string[],
-  distanceUnit: string
+  distanceUnit: string,
+  newIds: TempKeys = new Map()
 ): RoleColumnSaveData[] => {
   if (!Array.isArray(raw)) throw new AppError('columns must be a list', 400);
   if (raw.length > MAX_ROLE_COLUMNS) {
@@ -77,57 +82,66 @@ export const parseRoleColumns = (
 
   const names = new Set<string>();
   const ids = new Set<string>();
+  const problems: FieldError[] = [];
+  const problem = (field: string, message: string) => problems.push({ field, message });
 
-  return raw.map((entry: unknown, index: number) => {
-    const { id, name, format, values } = (entry ?? {}) as Record<string, unknown>;
+  const columns = raw.map((entry: unknown, index: number): RoleColumnSaveData => {
+    const { id, key, name, format, values } = (entry ?? {}) as Record<string, unknown>;
     const position = `Column ${index + 1}`;
 
     if (id !== undefined) {
       if (typeof id !== 'string' || !existingIds.includes(id)) {
-        throw new AppError(`${position} is not one of this role's columns`, 400);
+        problem(`${index}`, `${position} is not one of this role's columns`);
+      } else if (ids.has(id)) {
+        problem(`${index}`, `${position} appears twice`);
       }
-      if (ids.has(id)) throw new AppError(`${position} appears twice`, 400);
-      ids.add(id);
+      ids.add(id as string);
     }
 
     const trimmedName = typeof name === 'string' ? name.trim() : '';
     if (!trimmedName || trimmedName.length > ROLE_COLUMN_NAME_MAX_LENGTH) {
-      throw new AppError(`${position} needs a name of 1 to ${ROLE_COLUMN_NAME_MAX_LENGTH} characters`, 400);
+      problem(`${index}.name`, `${position} needs a name of 1 to ${ROLE_COLUMN_NAME_MAX_LENGTH} characters`);
+    } else if (names.has(trimmedName.toLowerCase())) {
+      problem(`${index}.name`, `Two columns are named "${trimmedName}"`);
     }
-    const key = trimmedName.toLowerCase();
-    if (names.has(key)) throw new AppError(`Two columns are named "${trimmedName}"`, 400);
-    names.add(key);
+    names.add(trimmedName.toLowerCase());
 
-    const label = `Column "${trimmedName}"`;
-    if (!ROLE_COLUMN_FORMATS.includes(format as RoleColumnFormat)) {
-      throw new AppError(`${label}: format must be one of ${ROLE_COLUMN_FORMATS.join(', ')}`, 400);
-    }
+    const label = trimmedName ? `Column "${trimmedName}"` : position;
     const columnFormat = format as RoleColumnFormat;
+    const validFormat = ROLE_COLUMN_FORMATS.includes(columnFormat);
+    if (!validFormat) problem(`${index}.format`, `${label}: format must be one of ${ROLE_COLUMN_FORMATS.join(', ')}`);
 
+    let parsedValues: string[] = [];
     if (!Array.isArray(values) || values.length !== maxLevel) {
-      throw new AppError(`${label} needs one value per level (${maxLevel})`, 400);
+      problem(`${index}.values`, `${label} needs one value per level (${maxLevel})`);
+    } else {
+      parsedValues = values.map((value: unknown, valueIndex: number) => {
+        const at = `${index}.values.${valueIndex}`;
+        if (typeof value !== 'string') {
+          problem(at, `${label}, level ${valueIndex + 1}: values must be text`);
+          return '';
+        }
+        const trimmed = value.trim();
+        if (!trimmed || !validFormat) return trimmed;
+        const parsed = VALUE_PARSERS[columnFormat](trimmed, distanceUnit);
+        if (parsed === null) {
+          problem(at, `${label}, level ${valueIndex + 1}: "${trimmed}" is not ${formatHint(columnFormat, distanceUnit)}`);
+          return '';
+        }
+        return parsed;
+      });
     }
-    const parsedValues = values.map((value: unknown, valueIndex: number) => {
-      if (typeof value !== 'string') {
-        throw new AppError(`${label}, level ${valueIndex + 1}: values must be text`, 400);
-      }
-      const trimmed = value.trim();
-      if (!trimmed) return '';
-      const parsed = VALUE_PARSERS[columnFormat](trimmed, distanceUnit);
-      if (parsed === null) {
-        throw new AppError(
-          `${label}, level ${valueIndex + 1}: "${trimmed}" is not ${formatHint(columnFormat, distanceUnit)}`,
-          400
-        );
-      }
-      return parsed;
-    });
 
+    const newId = typeof key === 'string' ? newIds.get(key) : undefined;
     return {
-      ...(id !== undefined && { _id: new Types.ObjectId(id as string) }),
+      ...(typeof id === 'string' && isHexId(id) ? { _id: new Types.ObjectId(id) } : newId ? { _id: newId } : {}),
       name: trimmedName,
       format: columnFormat,
       values: parsedValues
     };
   });
+
+  if (problems.length === 1) throw new AppError(problems[0].message, 400, problems[0].field);
+  if (problems.length) throw AppError.fromFieldErrors(problems);
+  return columns;
 };

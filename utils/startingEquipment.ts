@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import { isHexId } from './objectId';
 
 const AppError = require('./appError');
 
@@ -36,7 +37,7 @@ const wholeNumber = (value: unknown, min: number, max: number, label: string): n
   return value;
 };
 
-const isId = (value: unknown): value is string => typeof value === 'string' && Types.ObjectId.isValid(value);
+const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
 
 /**
  * Validates starting equipment (StartingEquipmentInput) for anything that

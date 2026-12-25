@@ -1,13 +1,14 @@
 import { Types } from 'mongoose';
 import { FeatGrantInput } from '@mod20/types';
 import { parseScalingAmount } from './scalingAmount';
+import { isHexId } from './objectId';
 
 const AppError = require('./appError');
 
 export const MAX_FEAT_GRANTS = 5;
 const MAX_GRANT_FEATS = 20;
 
-const isId = (value: unknown): value is string => typeof value === 'string' && Types.ObjectId.isValid(value);
+const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
 
 // Distinct ids, at most max
 const idList = (value: unknown, label: string): string[] => {

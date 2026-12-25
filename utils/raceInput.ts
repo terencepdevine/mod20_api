@@ -15,11 +15,14 @@ import { parseFeatGrants } from './featGrants';
 import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
 import { parseRichText } from './richText';
 import { findMovementProblem } from './raceMovement';
+import { isHexId } from './objectId';
 
 const Race = require('../models/raceModel');
 const System = require('../models/systemModel');
 const SystemListItem = require('../models/systemListItemModel');
 const Trait = require('../models/traitModel');
+import { FieldError, FieldErrors } from './fieldErrors';
+
 const AppError = require('./appError');
 
 // New races are Humanoid unless the request says otherwise
@@ -58,7 +61,7 @@ const optionalText = (value: unknown, max: number, label: string): string | unde
 // A subdocument id sent to keep an existing entry, as _id
 const keepId = (id: unknown, label: string): { _id?: string } => {
   if (id === undefined || id === null || id === '') return {};
-  if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) throw new AppError(`${label} has an invalid id`, 400);
+  if (typeof id !== 'string' || !isHexId(id)) throw new AppError(`${label} has an invalid id`, 400);
   return { _id: id };
 };
 
@@ -162,7 +165,7 @@ const parseRaceTraits = async (
     const { trait, level, uses } = (link ?? {}) as Partial<RaceTraitInput>;
     const position = `Trait ${index + 1}`;
 
-    if (typeof trait !== 'string' || !Types.ObjectId.isValid(trait)) {
+    if (typeof trait !== 'string' || !isHexId(trait)) {
       throw new AppError(`${position} needs a trait`, 400);
     }
     if (level !== undefined && level !== null) {
@@ -269,32 +272,32 @@ const parseRaceSenses = async (
  * an id, when sent, keeps the existing section's id. Title length and the
  * section limit are checked by the schema.
  */
-/** The race's own rich text fields, cleaned in place when sent */
-const cleanRaceRichText = (body: Record<string, unknown>): void => {
-  for (const field of ['introduction', 'features_description']) {
-    if (body[field] !== undefined) body[field] = parseRichText(body[field], field) ?? '';
-  }
-};
-
 const parseRaceLore = (raw: unknown): RaceLoreSectionInput[] => {
   if (!Array.isArray(raw)) throw new AppError('lore must be a list of sections', 400);
 
+  // Every section's problems, each at its path ("2.title")
+  const problems: FieldError[] = [];
   const sections = raw.map((entry: unknown, index: number) => {
     const { id, title, body, order } = (entry ?? {}) as Partial<RaceLoreSectionInput>;
     const position = `Lore section ${index + 1}`;
-    if (typeof title !== 'string' || !title.trim()) {
-      throw new AppError(`${position} needs a title`, 400);
-    }
+    if (typeof title !== 'string' || !title.trim()) problems.push({ field: `${index}.title`, message: `${position} needs a title` });
     if (typeof order !== 'number' || !Number.isFinite(order)) {
-      throw new AppError(`${position} needs a numeric order`, 400);
+      problems.push({ field: `${index}.order`, message: `${position} needs a numeric order` });
     }
     // Rich text; null or an empty editor means no body
-    const cleanBody = body === null ? undefined : parseRichText(body, `${position} body`);
-    if (id !== undefined && (typeof id !== 'string' || !Types.ObjectId.isValid(id))) {
-      throw new AppError(`${position} has an invalid id`, 400);
+    let cleanBody: string | undefined;
+    try {
+      cleanBody = body === null ? undefined : parseRichText(body, `${position} body`);
+    } catch (error) {
+      problems.push({ field: `${index}.body`, message: (error as Error).message });
     }
-    return { id, title, body: cleanBody ?? '', order };
+    if (id !== undefined && (typeof id !== 'string' || !isHexId(id))) {
+      problems.push({ field: `${index}.id`, message: `${position} has an invalid id` });
+    }
+    return { id, title: title as string, body: cleanBody ?? '', order: order as number };
   });
+  if (problems.length === 1) throw new AppError(problems[0].message, 400, problems[0].field);
+  if (problems.length) throw AppError.fromFieldErrors(problems);
 
   return sections
     .sort((a, b) => a.order - b.order)
@@ -313,14 +316,14 @@ const parseRaceMovement = async (raw: unknown, systemId: Types.ObjectId) => {
   const entries = raw.map((entry: unknown, index: number) => {
     const { id, movementType, speed, equalTo, note, order } = (entry ?? {}) as Record<string, unknown>;
     const position = `Movement ${index + 1}`;
-    if (typeof movementType !== 'string' || !Types.ObjectId.isValid(movementType)) {
+    if (typeof movementType !== 'string' || !isHexId(movementType)) {
       throw new AppError(`${position} needs a movement type`, 400);
     }
     if (speed != null && (!Number.isInteger(speed) || (speed as number) < 0)) {
       throw new AppError(`${position}: speed must be a whole number of feet, 0 or more`, 400);
     }
     const target = equalTo == null || equalTo === '' ? undefined : equalTo;
-    if (target !== undefined && (typeof target !== 'string' || !Types.ObjectId.isValid(target))) {
+    if (target !== undefined && (typeof target !== 'string' || !isHexId(target))) {
       throw new AppError(`${position}: "equal to" must be another movement type`, 400);
     }
     if (typeof order !== 'number' || !Number.isFinite(order)) {
@@ -520,7 +523,7 @@ const applyRaceHierarchy = async (
     return null;
   }
 
-  if (!Types.ObjectId.isValid(parentId)) {
+  if (!isHexId(parentId)) {
     throw new AppError('Parent race must be a race in this system', 400);
   }
   if (current && current._id.equals(parentId)) {
@@ -615,32 +618,43 @@ export const parseRaceInput = async (
     RACE_FIELDS.filter((field) => input[field] !== undefined).map((field) => [field, input[field]])
   );
   const has = (field: RaceField) => data[field] !== undefined;
+  // Every field is checked, and their problems reported together
+  const problems = new FieldErrors();
+  // Parses one field in place
+  const field = (name: RaceField, parse: (value: unknown) => unknown) =>
+    problems.check(name, async () => {
+      data[name] = await parse(data[name]);
+    });
 
-  if (has('name')) data.name = requireText(data.name, 40, 'A race needs a name');
-  else if (!current) throw new AppError('A race needs a name', 400);
+  if (has('name')) await field('name', (value) => requireText(value, 40, 'A race needs a name'));
+  else if (!current) problems.add('name', 'A race needs a name');
 
-  cleanRaceRichText(data);
+  for (const name of ['introduction', 'features_description'] as const) {
+    if (has(name)) await field(name, (value) => parseRichText(value, name) ?? '');
+  }
 
   // Media: gallery images and character sheets sorted by position, all from the system
-  if (has('images')) data.images = parseOrderedImages(data.images);
-  if (has('characterSheets')) data.characterSheets = parseCharacterSheets(data.characterSheets);
+  if (has('images')) await field('images', parseOrderedImages);
+  if (has('characterSheets')) await field('characterSheets', parseCharacterSheets);
   if (has('backgroundImageId') && data.backgroundImageId !== null && typeof data.backgroundImageId !== 'string') {
-    throw new AppError('backgroundImageId must be an image id or null', 400);
+    problems.add('backgroundImageId', 'backgroundImageId must be an image id or null');
   }
-  await assertMediaInSystem(systemId, data);
+  await problems.check('', () => assertMediaInSystem(systemId, data));
 
   // Trait links: traits from this system, levels within its max level
-  if (has('traits')) data.traits = await parseRaceTraits(data.traits, systemId);
+  if (has('traits')) await field('traits', (value) => parseRaceTraits(value, systemId));
   // Senses: distinct senses from the system's list, each with a range
-  if (has('senses')) data.senses = await parseRaceSenses(data.senses, systemId);
+  if (has('senses')) await field('senses', (value) => parseRaceSenses(value, systemId));
   // Damage and condition defenses; on update, lists left out keep their entries
-  await applyRaceDefenses(data, systemId, current);
+  await problems.check('', () => applyRaceDefenses(data, systemId, current));
   // Lore sections, in order; sections sent with an id keep it
-  if (has('lore')) data.lore = parseRaceLore(data.lore);
+  if (has('lore')) await field('lore', parseRaceLore);
   // Movements, with types from the system's list; entries sent with an id keep it
-  if (has('movement')) data.movement = await parseRaceMovement(data.movement, systemId);
+  if (has('movement')) await field('movement', (value) => parseRaceMovement(value, systemId));
   // In-page lineage choices; lineages and options sent with an id keep it
-  if (has('lineages')) data.lineages = await parseRaceLineages(data.lineages, systemId);
+  if (has('lineages')) await field('lineages', (value) => parseRaceLineages(value, systemId));
+  // The rules below compare fields with each other and the parent race
+  problems.throwIfAny();
 
   // Subrace rules (parent, hidden parent traits). An update that leaves
   // parentRace out keeps the existing parent.

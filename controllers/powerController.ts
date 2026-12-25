@@ -27,10 +27,10 @@ const POWER_SYSTEM_FIELDS = 'name labels rules maxTier categories components res
 /** A power system of the game system, as parsePowerInput checks against it */
 const findPowerSystem = async (systemId: Types.ObjectId, id: unknown): Promise<PowerSystemContext> => {
   const powerSystem =
-    typeof id === 'string' && Types.ObjectId.isValid(id)
+    typeof id === 'string' && isHexId(id)
       ? await PowerSystem.findOne({ _id: id, system: systemId }, POWER_SYSTEM_FIELDS).lean()
       : null;
-  if (!powerSystem) throw new AppError("A power must have a powerSystem: one of this system's power systems", 400);
+  if (!powerSystem) throw new AppError("A power must have a powerSystem: one of this system's power systems", 400, 'powerSystem');
   return powerSystem;
 };
 

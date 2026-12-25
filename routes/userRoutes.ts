@@ -1,9 +1,13 @@
 import express from 'express';
+import { requireIdParam } from '../utils/objectId';
 import { forgotPasswordLimit, loginLimit, signupLimit } from '../utils/authLimits';
 const userController = require('./../controllers/userController');
 const authController = require('./../controllers/authController');
 
 const router = express.Router();
+
+// Ids in the path must be ids (a 400 otherwise)
+router.param('id', requireIdParam);
 
 // Per email address, on top of app.ts's per-IP limit on failed attempts
 router.post('/signup', signupLimit, authController.signup);

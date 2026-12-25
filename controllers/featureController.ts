@@ -19,6 +19,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendList, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
+import { isHexId } from '../utils/objectId';
 
 // Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId],
 // /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
@@ -334,7 +335,7 @@ exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
   const moves = req.body.map((entry: unknown, index: number) => {
     const { id, level, order } = (entry ?? {}) as Record<string, unknown>;
     const label = `Feature ${index + 1}`;
-    if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
+    if (typeof id !== 'string' || !isHexId(id)) {
       throw new AppError(`${label} has an invalid id`, 400);
     }
     if (!owner.levelled) {

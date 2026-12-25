@@ -110,14 +110,22 @@ GET /api/v1/systems/my-system/equipment?type=gear&search=rope&limit=20&page=1
 DELETE /api/v1/systems/my-system/traits/darkvision
 ```
 
-**An error**: `{ status, message }`, where `status` is `'fail'` for 4xx and `'error'` for 5xx (outside production, `error` and `stack` add debugging details)
+**An error**: `{ status, message, errors? }`, where `status` is `'fail'` for 4xx and `'error'` for 5xx (outside production, `error` and `stack` add debugging details). A refused request lists each problem at its field's path in the request in `errors`, every problem at once where the parser can, so a form can show them beside its inputs; `message` says them all.
 
 ```json
 {
   "status": "fail",
-  "message": "No Trait found with that slug"
+  "message": "A role must have a name. Role: Spellcasting: startLevel must be a whole number from 1 to 20",
+  "errors": [
+    { "field": "name", "message": "A role must have a name" },
+    { "field": "casting.0.startLevel", "message": "Role: Spellcasting: startLevel must be a whole number from 1 to 20" }
+  ]
 }
 ```
+
+Database validation errors come back the same way, in plain words ("Name must have at least 4 characters"). A body that isn't valid JSON or an id that isn't one is a 400; a body or file over its limit is a 413 that names the limit.
+
+**New nested items others point at**: a new item that another part of the same request points at carries a temporary key instead of an id, and the request points at the key. The API gives the item its id before checking anything; keys are never stored, and a key that matches nothing is a 400. Two places use them: a role's new class table columns (`{ key: "new-1", name, ... }`), counted by casting amounts (`{ type: "column", column: "new-1" }`), and a system's new languages, granted by starting languages in the same update.
 
 Logging in, signing up and changing a password also send the login token beside the user: `{ status: 'success', token, data: user }`.
 

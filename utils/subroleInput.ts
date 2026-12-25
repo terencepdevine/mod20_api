@@ -6,6 +6,8 @@ import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
 import { parseCasting } from './castingInput';
 
+import { FieldErrors } from './fieldErrors';
+
 const AppError = require('./appError');
 
 /**
@@ -45,46 +47,56 @@ export const parseSubroleInput = async (
 ): Promise<SubroleSaveData> => {
   const input = (body ?? {}) as Record<string, unknown>;
   const has = (field: string) => input[field] !== undefined;
+  const problems = new FieldErrors();
   const data: SubroleSaveData = {};
 
   if (has('name')) {
-    if (typeof input.name !== 'string') throw new AppError('name must be text', 400);
-    data.name = input.name;
+    await problems.check('name', () => {
+      if (typeof input.name !== 'string') throw new AppError('name must be text', 400);
+      data.name = input.name;
+    });
   } else if (!partial) {
-    throw new AppError('A subrole must have a name', 400);
+    problems.add('name', 'A subrole must have a name');
   }
 
-  if (has('introduction')) data.introduction = parseRichText(input.introduction, 'introduction') ?? '';
+  if (has('introduction')) await problems.check('introduction', () => { data.introduction = parseRichText(input.introduction, 'introduction') ?? ''; });
 
   // Skills, weapons, armor and tools, from the system's skills and lists
   if (has('proficiencies')) {
-    data.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Subrole');
+    await problems.check('proficiencies', async () => {
+      data.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Subrole');
+    });
   }
 
-  if (has('images')) data.images = parseOrderedImages(input.images);
+  if (has('images')) await problems.check('images', () => { data.images = parseOrderedImages(input.images); });
 
   if (has('backgroundImageId')) {
-    const id = input.backgroundImageId;
-    if (id !== null && typeof id !== 'string') {
-      throw new AppError('backgroundImageId must be an image id or null', 400);
-    }
-    data.backgroundImageId = id || null;
+    await problems.check('backgroundImageId', () => {
+      const id = input.backgroundImageId;
+      if (id !== null && typeof id !== 'string') {
+        throw new AppError('backgroundImageId must be an image id or null', 400);
+      }
+      data.backgroundImageId = id || null;
+    });
   }
 
-  if (has('characterSheets')) data.characterSheets = parseCharacterSheets(input.characterSheets);
-  await assertMediaInSystem(systemId, data);
+  if (has('characterSheets')) await problems.check('characterSheets', () => { data.characterSheets = parseCharacterSheets(input.characterSheets); });
+  await problems.check('', () => assertMediaInSystem(systemId, data));
 
   // Power systems the subrole adds; the controller checks the role doesn't
   // already use them
   if (has('casting')) {
-    data.casting = await parseCasting(input.casting, {
-      systemId,
-      columnIds: role.columns.map((column) => column._id.toString()),
-      label: 'Subrole',
-      maxLevel,
-      minLevel: role.subroleLevel
+    await problems.check('casting', async () => {
+      data.casting = await parseCasting(input.casting, {
+        systemId,
+        columnIds: role.columns.map((column) => column._id.toString()),
+        label: 'Subrole',
+        maxLevel,
+        minLevel: role.subroleLevel
+      });
     });
   }
 
+  problems.throwIfAny();
   return data;
 };

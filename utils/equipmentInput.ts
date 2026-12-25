@@ -4,6 +4,9 @@ import { assertSystemListItem } from './systemListRefs';
 import { OrderedImage, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
+import { isHexId } from './objectId';
+
+import { FieldErrors } from './fieldErrors';
 
 const AppError = require('./appError');
 
@@ -134,7 +137,7 @@ const diceText = (value: unknown, label: string, allowFlat: boolean): string => 
 };
 
 const idText = (value: unknown, label: string): string => {
-  if (typeof value !== 'string' || !Types.ObjectId.isValid(value)) throw new AppError(`${label} must be an id`, 400);
+  if (typeof value !== 'string' || !isHexId(value)) throw new AppError(`${label} must be an id`, 400);
   return value;
 };
 
@@ -368,72 +371,85 @@ export const parseEquipmentInput = async (
 ): Promise<ParsedEquipment> => {
   const input = (body ?? {}) as Fields;
   const has = (field: string) => input[field] !== undefined;
+  const problems = new FieldErrors();
   const data: EquipmentSaveData = {};
   const unset: ParsedEquipment['unset'] = [];
   const refs = new ReferenceChecks();
 
   if (has('name')) {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (name.length < EQUIPMENT_NAME_MIN_LENGTH || name.length > EQUIPMENT_NAME_MAX_LENGTH) {
-      throw new AppError(
-        `An item name must have ${EQUIPMENT_NAME_MIN_LENGTH} to ${EQUIPMENT_NAME_MAX_LENGTH} characters`,
-        400
-      );
-    }
-    data.name = name;
+    await problems.check('name', () => {
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      if (name.length < EQUIPMENT_NAME_MIN_LENGTH || name.length > EQUIPMENT_NAME_MAX_LENGTH) {
+        throw new AppError(
+          `An item name must have ${EQUIPMENT_NAME_MIN_LENGTH} to ${EQUIPMENT_NAME_MAX_LENGTH} characters`,
+          400
+        );
+      }
+      data.name = name;
+    });
   } else if (!stored) {
-    throw new AppError('An item must have a name', 400);
+    problems.add('name', 'An item must have a name');
   }
 
+  // The type decides which details are read: nothing more is checked without it
   let type: EquipmentKind;
   if (stored) {
     if (has('type') && input.type !== stored.type) {
-      throw new AppError(`An item's type can't change (this one is ${stored.type})`, 400);
+      problems.add('type', `An item's type can't change (this one is ${stored.type})`);
     }
     type = stored.type;
   } else {
     if (!isEquipmentKind(input.type)) {
-      throw new AppError(`An item needs a type: ${EQUIPMENT_KINDS.join(', ')}`, 400);
+      problems.add('type', `An item needs a type: ${EQUIPMENT_KINDS.join(', ')}`);
+      problems.throwIfAny();
     }
-    type = input.type;
+    type = input.type as EquipmentKind;
     data.type = type;
   }
 
   const otherDetails = EQUIPMENT_KINDS.find((kind) => kind !== type && has(kind));
-  if (otherDetails) throw new AppError(`A ${type} item can't have ${otherDetails} details`, 400);
+  if (otherDetails) problems.add(otherDetails, `A ${type} item can't have ${otherDetails} details`);
   if (has(type)) {
     // Narrowed per type by DETAIL_PARSERS
-    (data as Record<EquipmentKind, unknown>)[type] = DETAIL_PARSERS[type](input[type], refs);
+    await problems.check(type, () => {
+      (data as Record<EquipmentKind, unknown>)[type] = DETAIL_PARSERS[type](input[type], refs);
+    });
   } else if (!stored) {
-    throw new AppError(`A ${type} item needs its ${type} details`, 400);
+    problems.add(type, `A ${type} item needs its ${type} details`);
   }
 
-  if (has('description')) data.description = parseRichText(input.description, 'description') ?? '';
+  if (has('description')) await problems.check('description', () => { data.description = parseRichText(input.description, 'description') ?? ''; });
 
   if (input.cost === null) {
     unset.push('cost');
   } else if (has('cost')) {
-    const cost = asObject(input.cost, 'cost');
-    const currency = idText(cost.currency, 'cost.currency');
-    if (!system.currencyIds.some((id) => id.equals(currency))) {
-      throw new AppError("cost.currency must be one of this system's currencies", 400);
-    }
-    data.cost = { amount: wholeNumber(cost.amount, 0, MAX_COST, 'cost.amount'), currency };
+    await problems.check('cost', () => {
+      const cost = asObject(input.cost, 'cost');
+      const currency = idText(cost.currency, 'cost.currency');
+      if (!system.currencyIds.some((id) => id.equals(currency))) {
+        throw new AppError("cost.currency must be one of this system's currencies", 400);
+      }
+      data.cost = { amount: wholeNumber(cost.amount, 0, MAX_COST, 'cost.amount'), currency };
+    });
   }
 
   if (input.weight === null) {
     unset.push('weight');
   } else if (has('weight')) {
-    const weight = input.weight;
-    if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0 || weight > MAX_WEIGHT) {
-      throw new AppError(`weight must be a number from 0 to ${MAX_WEIGHT}`, 400);
-    }
-    data.weight = weight;
+    await problems.check('weight', () => {
+      const weight = input.weight;
+      if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0 || weight > MAX_WEIGHT) {
+        throw new AppError(`weight must be a number from 0 to ${MAX_WEIGHT}`, 400);
+      }
+      data.weight = weight;
+    });
   }
 
-  if (has('images')) data.images = parseOrderedImages(input.images);
-  await assertMediaInSystem(system.id, data);
+  if (has('images')) await problems.check('images', () => { data.images = parseOrderedImages(input.images); });
+  await problems.check('', () => assertMediaInSystem(system.id, data));
+  problems.throwIfAny();
 
+  // References to the system's lists and items, once every field is valid
   await refs.run(system.id, stored?.id);
 
   return { data, unset };

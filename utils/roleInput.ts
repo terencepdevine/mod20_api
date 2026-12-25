@@ -8,6 +8,9 @@ import { parseRoleColumns, RoleColumnSaveData } from './roleColumns';
 import { findColumnReferences } from './columnReferences';
 import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
 import { parseCasting } from './castingInput';
+import { atField, FieldErrors } from './fieldErrors';
+import { assignTempKeys, resolveTempKey, TempKeys } from './tempKeys';
+import { isHexId } from './objectId';
 
 const Ability = require('../models/abilityModel');
 const AppError = require('./appError');
@@ -86,7 +89,7 @@ const assertRemovedColumnsUnused = async (
 };
 
 const isId = (value: unknown): value is string =>
-  typeof value === 'string' && Types.ObjectId.isValid(value);
+  typeof value === 'string' && isHexId(value);
 
 /**
  * Throws a 400 naming the field unless ids are distinct abilities of the
@@ -132,10 +135,33 @@ const parseAbilitySet = async (systemId: Types.ObjectId, raw: unknown, field: st
 };
 
 /**
+ * A role's casting as the request sent it, with each column amount's new
+ * column key replaced by the column's id (resolveTempKey)
+ */
+const resolveCastingColumnKeys = (raw: unknown, keys: TempKeys): unknown => {
+  if (!Array.isArray(raw)) return raw;
+  return raw.map((entry, index) => {
+    if (typeof entry !== 'object' || entry === null) return entry;
+    const resolved: Record<string, unknown> = { ...entry };
+    for (const field of ['tierZero', 'prepared']) {
+      const amount = resolved[field] as { type?: unknown; column?: unknown } | undefined;
+      if (amount?.type !== 'column') continue;
+      resolved[field] = { ...amount, column: atField(`${index}.${field}`, () => resolveTempKey(amount.column, keys, 'column')) };
+    }
+    return resolved;
+  });
+};
+
+/**
  * Validates a role create or update body (RoleInput) against the role's
  * system. Only the fields below are read; anything else in the body (slug,
  * system, _id, timestamps, features, ...) is ignored. Field lengths are
- * checked by the model.
+ * checked by the model. Every field is checked, and all their problems are
+ * reported together, each at its path ("casting.0.prepared").
+ *
+ * A new column can carry a key ({ key: "new-1", ... }) instead of an id, and
+ * casting amounts in the same request can count it by that key: the column
+ * gets its id here, before anything is checked.
  */
 export const parseRoleInput = async (
   body: unknown,
@@ -145,104 +171,143 @@ export const parseRoleInput = async (
   const input = (body ?? {}) as Record<string, unknown>;
   const has = (field: string) => input[field] !== undefined;
   const data: RoleSaveData = {};
+  const problems = new FieldErrors();
 
   if (has('name')) {
-    if (typeof input.name !== 'string') throw new AppError('name must be text', 400);
-    data.name = input.name;
+    await problems.check('name', () => {
+      if (typeof input.name !== 'string') throw new AppError('name must be text', 400);
+      data.name = input.name;
+    });
   } else if (!partial) {
-    throw new AppError('A role must have a name', 400);
+    problems.add('name', 'A role must have a name');
   }
 
-  if (has('introduction')) data.introduction = parseRichText(input.introduction, 'introduction') ?? '';
+  if (has('introduction')) {
+    await problems.check('introduction', () => {
+      data.introduction = parseRichText(input.introduction, 'introduction') ?? '';
+    });
+  }
 
   if (has('hitDie')) {
-    if (!ROLE_HIT_DICE.includes(input.hitDie as RoleHitDie)) {
-      throw new AppError(`hitDie must be one of ${ROLE_HIT_DICE.join(', ')}`, 400);
-    }
-    data.hitDie = input.hitDie as RoleHitDie;
+    await problems.check('hitDie', () => {
+      if (!ROLE_HIT_DICE.includes(input.hitDie as RoleHitDie)) {
+        throw new AppError(`hitDie must be one of ${ROLE_HIT_DICE.join(', ')}`, 400);
+      }
+      data.hitDie = input.hitDie as RoleHitDie;
+    });
   }
 
   // The level the subrole is chosen at. A new role without one gets the
   // default, within the system's max level.
   if (has('subroleLevel')) {
-    const level = input.subroleLevel;
-    if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
-      throw new AppError(`subroleLevel must be a whole number from 1 to ${maxLevel}`, 400);
-    }
-    data.subroleLevel = level as number;
+    await problems.check('subroleLevel', () => {
+      const level = input.subroleLevel;
+      if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+        throw new AppError(`subroleLevel must be a whole number from 1 to ${maxLevel}`, 400);
+      }
+      data.subroleLevel = level as number;
+    });
   } else if (!partial) {
     data.subroleLevel = Math.min(DEFAULT_SUBROLE_LEVEL, maxLevel);
   }
 
   if (has('primaryAbilities')) {
-    data.primaryAbilities = await parseAbilitySet(systemId, input.primaryAbilities, 'primaryAbilities');
+    await problems.check('primaryAbilities', async () => {
+      data.primaryAbilities = await parseAbilitySet(systemId, input.primaryAbilities, 'primaryAbilities');
+    });
   }
 
   // Prerequisites (null or left out: the primary abilities) and the
   // proficiencies gained as a multiclass
   if (has('multiclass')) {
-    const raw = input.multiclass;
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      throw new AppError('multiclass must be { prerequisites, proficiencies }', 400);
-    }
-    const { prerequisites, proficiencies } = raw as Record<string, unknown>;
-    data.multiclass = {
-      ...(prerequisites !== undefined &&
-        prerequisites !== null && {
-          prerequisites: await parseAbilitySet(systemId, prerequisites, 'multiclass.prerequisites')
-        }),
-      proficiencies: await parseProficiencyGrants(proficiencies, systemId, 'Multiclass')
-    };
+    await problems.check('multiclass', async () => {
+      const raw = input.multiclass;
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new AppError('multiclass must be { prerequisites, proficiencies }', 400);
+      }
+      const { prerequisites, proficiencies } = raw as Record<string, unknown>;
+      const parts = new FieldErrors();
+      const parsedPrerequisites =
+        prerequisites === undefined || prerequisites === null
+          ? undefined
+          : await parts.check('prerequisites', () => parseAbilitySet(systemId, prerequisites, 'multiclass.prerequisites'));
+      const parsedProficiencies = await parts.check('proficiencies', () => parseProficiencyGrants(proficiencies, systemId, 'Multiclass'));
+      parts.throwIfAny();
+      data.multiclass = {
+        ...(parsedPrerequisites && { prerequisites: parsedPrerequisites }),
+        proficiencies: parsedProficiencies ?? []
+      };
+    });
   }
 
   if (has('savingThrows')) {
-    data.savingThrows = await parseAbilityIds(systemId, input.savingThrows, 'savingThrows');
+    await problems.check('savingThrows', async () => {
+      data.savingThrows = await parseAbilityIds(systemId, input.savingThrows, 'savingThrows');
+    });
   }
   // Skills, weapons, armor and tools, from the system's skills and lists
   if (has('proficiencies')) {
-    data.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Role');
+    await problems.check('proficiencies', async () => {
+      data.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Role');
+    });
   }
 
-  // Class table columns (Rages, Sneak Attack), one value per level
-  // Columns left out are removed, unless something still uses them
+  // Class table columns (Rages, Sneak Attack), one value per level. Columns
+  // left out are removed, unless something still uses them. New columns'
+  // keys get their ids first, so casting can count them.
+  let columnKeys: TempKeys = new Map();
   if (has('columns')) {
-    const storedIds = stored?.columns.map((column) => column.id) ?? [];
-    data.columns = parseRoleColumns(input.columns, maxLevel, storedIds, distanceUnit);
-    if (stored) await assertRemovedColumnsUnused(stored, data.columns);
+    await problems.check('columns', async () => {
+      columnKeys = assignTempKeys(input.columns, 'column');
+      const storedIds = stored?.columns.map((column) => column.id) ?? [];
+      data.columns = parseRoleColumns(input.columns, maxLevel, storedIds, distanceUnit, columnKeys);
+      if (stored) await assertRemovedColumnsUnused(stored, data.columns);
+    });
   }
 
-  if (has('images')) data.images = parseOrderedImages(input.images);
+  if (has('images')) await problems.check('images', () => (data.images = parseOrderedImages(input.images)));
 
   if (has('backgroundImageId')) {
-    const id = input.backgroundImageId;
-    if (id !== null && typeof id !== 'string') {
-      throw new AppError('backgroundImageId must be an image id or null', 400);
-    }
-    data.backgroundImageId = id || null;
+    await problems.check('backgroundImageId', () => {
+      const id = input.backgroundImageId;
+      if (id !== null && typeof id !== 'string') {
+        throw new AppError('backgroundImageId must be an image id or null', 400);
+      }
+      data.backgroundImageId = id || null;
+    });
   }
 
-  if (has('characterSheets')) data.characterSheets = parseCharacterSheets(input.characterSheets);
-  await assertMediaInSystem(systemId, data);
+  if (has('characterSheets')) {
+    await problems.check('characterSheets', () => (data.characterSheets = parseCharacterSheets(input.characterSheets)));
+  }
+  // The media must be in the system's library (the message names the field)
+  await problems.check('', () => assertMediaInSystem(systemId, data));
 
   // Options to choose from: "(A) Chain Mail, ... and 4 GP; or (B) 155 GP"
   if (input.startingEquipment === null) {
     data.startingEquipment = null;
   } else if (has('startingEquipment')) {
-    data.startingEquipment = await parseStartingEquipment(
-      input.startingEquipment,
-      systemId,
-      stored?.startingEquipmentOptionIds
-    );
+    await problems.check('startingEquipment', async () => {
+      data.startingEquipment = await parseStartingEquipment(
+        input.startingEquipment,
+        systemId,
+        stored?.startingEquipmentOptionIds
+      );
+    });
   }
 
-  // How the role casts. Column amounts count the role's saved columns (those
-  // kept in this request, if it sends columns).
+  // How the role casts. Column amounts count the role's columns: those in
+  // this request (new ones by key) when it sends columns, else the stored ones.
   if (has('casting')) {
-    const columnIds = data.columns
-      ? data.columns.filter((column) => column._id).map((column) => column._id!.toString())
-      : (stored?.columns.map((column) => column.id) ?? []);
-    data.casting = await parseCasting(input.casting, { systemId, columnIds, label: 'Role', maxLevel });
+    await problems.check('casting', async () => {
+      const columnIds = data.columns
+        ? data.columns.filter((column) => column._id).map((column) => column._id!.toString())
+        : (stored?.columns.map((column) => column.id) ?? []);
+      const casting = resolveCastingColumnKeys(input.casting, columnKeys);
+      data.casting = await parseCasting(casting, { systemId, columnIds, label: 'Role', maxLevel });
+    });
   }
 
+  problems.throwIfAny();
   return data;
 };

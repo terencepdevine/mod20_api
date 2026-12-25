@@ -1,5 +1,7 @@
 import { Types } from 'mongoose';
 import { createNamedItemParser, ParsedNamedItem } from './namedListInput';
+import { isHexId } from './objectId';
+import { TempKeys } from './tempKeys';
 
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('./appError');
@@ -20,7 +22,7 @@ export const parseLanguageCategory = async (
   if (value === undefined || value === null || value === '') return undefined;
   const isCategory =
     typeof value === 'string' &&
-    Types.ObjectId.isValid(value) &&
+    isHexId(value) &&
     (await SystemListItem.exists({ _id: value, system: systemId, kind: 'language-categories' }));
   if (!isCategory) throw new AppError(`${label}: the category must be one of this system's language categories`, 400);
   return value as string;
@@ -31,9 +33,14 @@ export const parseLanguageCategory = async (
  * update): names unique in the list, optional rich text descriptions and
  * optional categories. Order is each language's position.
  */
-export const parseSystemLanguages = async (raw: unknown, systemId: Types.ObjectId): Promise<ParsedLanguage[]> => {
+export const parseSystemLanguages = async (
+  raw: unknown,
+  systemId: Types.ObjectId,
+  // New languages' keys, with the ids they get (assignTempKeys)
+  keys: TempKeys = new Map()
+): Promise<ParsedLanguage[]> => {
   if (!Array.isArray(raw)) throw new AppError('gameplay.languages must be a list', 400);
-  const parseNamed = createNamedItemParser();
+  const parseNamed = createNamedItemParser(keys);
   const languages: ParsedLanguage[] = [];
   for (const [order, entry] of raw.entries()) {
     const language = parseNamed(entry, order);

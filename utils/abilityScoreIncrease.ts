@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { AbilityScoreIncreaseInput } from '@mod20/types';
+import { isHexId } from './objectId';
 
 const AppError = require('./appError');
 
@@ -34,7 +35,7 @@ export const parseAbilityScoreIncrease = async (
   const abilities = input.abilities ?? [];
   if (
     !Array.isArray(abilities) ||
-    !abilities.every((id) => typeof id === 'string' && Types.ObjectId.isValid(id))
+    !abilities.every((id) => typeof id === 'string' && isHexId(id))
   ) {
     throw new AppError(`${label}.abilities must be a list of ability ids`, 400);
   }

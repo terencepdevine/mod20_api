@@ -8,6 +8,8 @@ import {
 } from '@mod20/types';
 import { parseScalingAmount } from './scalingAmount';
 import { parseRichText } from './richText';
+import { isHexId } from './objectId';
+import { FieldErrors } from './fieldErrors';
 
 const AppError = require('./appError');
 
@@ -35,7 +37,7 @@ interface PowerSystemRulesDoc {
 
 type Fields = Record<string, unknown>;
 
-const isId = (value: unknown): value is string => typeof value === 'string' && Types.ObjectId.isValid(value);
+const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
 
 const asObject = (raw: unknown, label: string): Fields => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
@@ -75,81 +77,110 @@ export const parseCasting = async (
   ).lean();
   const seen = new Set<string>();
 
+  // Every entry's problems, each at its path ("1.prepared")
+  const problems = new FieldErrors();
   const casting: PowerCastingInput[] = [];
   for (const [index, entry] of raw.entries()) {
-    const input = asObject(entry, `${label}: casting ${index + 1}`);
-    const powerSystem = powerSystems.find((doc) => isId(input.powerSystem) && doc._id.equals(input.powerSystem));
-    if (!powerSystem) throw new AppError(`${label}: casting ${index + 1}: powerSystem must be one of this system's power systems`, 400);
-    const at = `${label}: ${powerSystem.name}`;
-    if (seen.has(powerSystem._id.toString())) throw new AppError(`${at} is listed twice`, 400);
-    seen.add(powerSystem._id.toString());
-    const { rules, labels } = powerSystem;
+    const parsed = await problems.check(String(index), async (): Promise<PowerCastingInput> => {
+      const input = asObject(entry, `${label}: casting ${index + 1}`);
+      const powerSystem = powerSystems.find((doc) => isId(input.powerSystem) && doc._id.equals(input.powerSystem));
+      if (!powerSystem) {
+        throw new AppError(`${label}: casting ${index + 1}: powerSystem must be one of this system's power systems`, 400, 'powerSystem');
+      }
+      const at = `${label}: ${powerSystem.name}`;
+      if (seen.has(powerSystem._id.toString())) throw new AppError(`${at} is listed twice`, 400, 'powerSystem');
+      seen.add(powerSystem._id.toString());
+      const { rules, labels } = powerSystem;
 
-    if (!isId(input.ability) || !(await Ability.exists({ _id: input.ability, system: systemId }))) {
-      throw new AppError(`${at}: ability must be one of this system's abilities`, 400);
-    }
-    const startLevel = input.startLevel;
-    if (!Number.isInteger(startLevel) || (startLevel as number) < minLevel || (startLevel as number) > maxLevel) {
-      throw new AppError(`${at}: startLevel must be a whole number from ${minLevel} to ${maxLevel}`, 400);
-    }
-    if (!isId(input.resourceTable) || !powerSystem.resourceTables.some((table) => table._id.equals(input.resourceTable as string))) {
-      throw new AppError(`${at}: resourceTable must be one of ${powerSystem.name}'s resource tables`, 400);
-    }
+      // The entry's fields, each checked on its own
+      const fields = new FieldErrors();
+      await fields.check('ability', async () => {
+        if (!isId(input.ability) || !(await Ability.exists({ _id: input.ability, system: systemId }))) {
+          throw new AppError(`${at}: ability must be one of this system's abilities`, 400);
+        }
+      });
+      const startLevel = input.startLevel;
+      await fields.check('startLevel', () => {
+        if (!Number.isInteger(startLevel) || (startLevel as number) < minLevel || (startLevel as number) > maxLevel) {
+          throw new AppError(`${at}: startLevel must be a whole number from ${minLevel} to ${maxLevel}`, 400);
+        }
+      });
+      await fields.check('resourceTable', () => {
+        if (!isId(input.resourceTable) || !powerSystem.resourceTables.some((table) => table._id.equals(input.resourceTable as string))) {
+          throw new AppError(`${at}: resourceTable must be one of ${powerSystem.name}'s resource tables`, 400);
+        }
+      });
 
-    let tierZero;
-    if (input.tierZero !== undefined && input.tierZero !== null) {
-      if (!labels.tierZero) throw new AppError(`${at}: ${powerSystem.name} has no tier 0`, 400);
-      tierZero = await parseScalingAmount(input.tierZero, { systemId, columnIds, label: `${at}: ${labels.tierZero}` });
-    }
-    const prepared = await parseScalingAmount(input.prepared, { systemId, columnIds, label: `${at}: ${labels.prepared}` });
+      const tierZero = await fields.check('tierZero', async () => {
+        if (input.tierZero === undefined || input.tierZero === null) return undefined;
+        if (!labels.tierZero) throw new AppError(`${at}: ${powerSystem.name} has no tier 0`, 400);
+        return parseScalingAmount(input.tierZero, { systemId, columnIds, label: `${at}: ${labels.tierZero}` });
+      });
+      const prepared = await fields.check('prepared', () =>
+        parseScalingAmount(input.prepared, { systemId, columnIds, label: `${at}: ${labels.prepared}` })
+      );
 
-    const change = asObject(input.changePrepared, `${at}: changePrepared`);
-    if (!CASTING_CHANGE_WHEN.includes(change.when as PowerCastingChange['when'])) {
-      throw new AppError(`${at}: changePrepared.when must be shortRest, longRest or levelUp`, 400);
-    }
-    const count = change.count;
-    if (count !== 'any' && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > CASTING_CHANGE_COUNT_MAX)) {
-      throw new AppError(`${at}: changePrepared.count must be "any" or a whole number from 1 to ${CASTING_CHANGE_COUNT_MAX}`, 400);
-    }
+      const changePrepared = await fields.check('changePrepared', (): PowerCastingChange => {
+        const change = asObject(input.changePrepared, `${at}: changePrepared`);
+        if (!CASTING_CHANGE_WHEN.includes(change.when as PowerCastingChange['when'])) {
+          throw new AppError(`${at}: changePrepared.when must be shortRest, longRest or levelUp`, 400, 'when');
+        }
+        const count = change.count;
+        if (count !== 'any' && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > CASTING_CHANGE_COUNT_MAX)) {
+          throw new AppError(`${at}: changePrepared.count must be "any" or a whole number from 1 to ${CASTING_CHANGE_COUNT_MAX}`, 400, 'count');
+        }
+        return { when: change.when as PowerCastingChange['when'], count: count as PowerCastingChange['count'] };
+      });
 
-    const ritual = (input.ritual ?? 'none') as PowerCastingRitual;
-    if (!CASTING_RITUALS.includes(ritual)) throw new AppError(`${at}: ritual must be none, prepared or book`, 400);
-    if (ritual !== 'none' && !rules.ritual.enabled) {
-      throw new AppError(`${at}: ${powerSystem.name} has no ${rules.ritual.label.toLowerCase()}s`, 400);
-    }
-    if (ritual === 'book' && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
+      const ritual = (input.ritual ?? 'none') as PowerCastingRitual;
+      await fields.check('ritual', () => {
+        if (!CASTING_RITUALS.includes(ritual)) throw new AppError(`${at}: ritual must be none, prepared or book`, 400);
+        if (ritual !== 'none' && !rules.ritual.enabled) {
+          throw new AppError(`${at}: ${powerSystem.name} has no ${rules.ritual.label.toLowerCase()}s`, 400);
+        }
+        if (ritual === 'book' && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
+      });
 
-    const focus = input.focus ?? [];
-    if (!Array.isArray(focus) || !focus.every(isId) || new Set(focus).size !== focus.length) {
-      throw new AppError(`${at}: focus must be a list of distinct gear category ids`, 400);
-    }
-    if (focus.length) {
-      if (!rules.focus.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.focus}`, 400);
-      const found = await SystemListItem.countDocuments({ _id: { $in: focus }, system: systemId, kind: 'gear-categories' });
-      if (found !== focus.length) throw new AppError(`${at}: focus must be this system's gear categories`, 400);
-    }
+      const focus = input.focus ?? [];
+      await fields.check('focus', async () => {
+        if (!Array.isArray(focus) || !focus.every(isId) || new Set(focus).size !== focus.length) {
+          throw new AppError(`${at}: focus must be a list of distinct gear category ids`, 400);
+        }
+        if (!focus.length) return;
+        if (!rules.focus.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.focus}`, 400);
+        const found = await SystemListItem.countDocuments({ _id: { $in: focus }, system: systemId, kind: 'gear-categories' });
+        if (found !== focus.length) throw new AppError(`${at}: focus must be this system's gear categories`, 400);
+      });
 
-    const book = input.book ?? false;
-    if (typeof book !== 'boolean') throw new AppError(`${at}: book must be true or false`, 400);
-    if (book && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
+      const book = input.book ?? false;
+      await fields.check('book', () => {
+        if (typeof book !== 'boolean') throw new AppError(`${at}: book must be true or false`, 400);
+        if (book && !rules.book.enabled) throw new AppError(`${at}: ${powerSystem.name} has no ${labels.book}`, 400);
+      });
 
-    // Rich text; null clears it
-    const description = input.description === null ? '' : (parseRichText(input.description, `${at}: description`) ?? '');
+      // Rich text; null clears it
+      const description = await fields.check('description', () =>
+        input.description === null ? '' : (parseRichText(input.description, `${at}: description`) ?? '')
+      );
+      fields.throwIfAny();
 
-    casting.push({
-      powerSystem: powerSystem._id.toString(),
-      ability: input.ability as string,
-      startLevel: startLevel as number,
-      resourceTable: input.resourceTable as string,
-      ...(tierZero && { tierZero }),
-      prepared,
-      changePrepared: { when: change.when as PowerCastingChange['when'], count: count as PowerCastingChange['count'] },
-      ritual,
-      focus: focus as string[],
-      book,
-      ...(description && { description })
+      return {
+        powerSystem: powerSystem._id.toString(),
+        ability: input.ability as string,
+        startLevel: startLevel as number,
+        resourceTable: input.resourceTable as string,
+        ...(tierZero && { tierZero }),
+        prepared: prepared as PowerCastingInput['prepared'],
+        changePrepared: changePrepared as PowerCastingChange,
+        ritual,
+        focus: focus as string[],
+        book: book as boolean,
+        ...(description && { description })
+      };
     });
+    if (parsed) casting.push(parsed);
   }
+  problems.throwIfAny();
   return casting;
 };
 

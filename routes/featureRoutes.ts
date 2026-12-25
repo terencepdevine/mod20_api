@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireIdParam } from '../utils/objectId';
 
 const featureController = require('../controllers/featureController');
 const authController = require('../controllers/authController');
@@ -8,6 +9,9 @@ const authController = require('../controllers/authController');
 // /systems/:systemSlug/feats/:featSlug/features and
 // /systems/:systemSlug/backgrounds/:backgroundSlug/features
 const router = express.Router({ mergeParams: true });
+
+// Ids in the path must be ids (a 400 otherwise)
+router.param('featureId', requireIdParam);
 
 router
   .route('/')

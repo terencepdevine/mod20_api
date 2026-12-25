@@ -57,7 +57,7 @@ export const replaceSystemCollection = async <TItem extends ParsedNamedItem>({
 
   const orderedIds: Types.ObjectId[] = [];
   for (const item of items) {
-    const { id, name, description, order } = item;
+    const { id, newId, name, description, order } = item;
     // A cleared description, like any optional field, is removed rather than
     // stored empty
     const optional = Object.entries({ description, ...optionalFields(item) });
@@ -73,7 +73,8 @@ export const replaceSystemCollection = async <TItem extends ParsedNamedItem>({
       );
       orderedIds.push(new Types.ObjectId(id));
     } else {
-      const [created] = await model.create([{ ...fields, system: systemId }], { session });
+      // A new item with a key already has its id: the request may point at it
+      const [created] = await model.create([{ ...fields, ...(newId && { _id: newId }), system: systemId }], { session });
       orderedIds.push(created._id);
     }
   }
