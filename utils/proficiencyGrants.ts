@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { ExpertiseCategory, ProficiencyCategory, ProficiencyGrantInput, SystemListKind } from '@mod20/types';
+import { isHexId } from './objectId';
 
 const Skill = require('../models/skillModel');
 const Language = require('../models/languageModel');
@@ -39,6 +40,12 @@ const isCategory = (value: unknown): value is ProficiencyCategory =>
 /**
  * The named options of a category in a system, among the given ids
  */
+/** An item the same request creates: its new id (from its key) and name */
+export interface NewItem {
+  _id: Types.ObjectId;
+  name: string;
+}
+
 const findOptions = (
   category: ProficiencyCategory,
   systemId: Types.ObjectId,
@@ -64,7 +71,9 @@ const findOptions = (
 export const parseProficiencyGrants = async (
   raw: unknown,
   systemId: Types.ObjectId,
-  position: string
+  position: string,
+  // Languages the same request creates (by key), valid language options too
+  newLanguages: NewItem[] = []
 ): Promise<ProficiencyGrantInput[]> => {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new AppError(`${position}: proficiencies must be a list`, 400);
@@ -84,12 +93,15 @@ export const parseProficiencyGrants = async (
     const ids = Array.isArray(options) ? options : null;
     if (
       ids === null ||
-      !ids.every((id) => typeof id === 'string' && Types.ObjectId.isValid(id)) ||
+      !ids.every((id) => typeof id === 'string' && isHexId(id)) ||
       new Set(ids).size !== ids.length
     ) {
       throw new AppError(`${label}: options must be a list of distinct ids`, 400);
     }
-    const found = await findOptions(category, systemId, ids as string[]);
+    const found = [
+      ...(await findOptions(category, systemId, ids as string[])),
+      ...(category === 'language' ? newLanguages.filter((language) => ids.includes(language._id.toString())) : [])
+    ];
     if (found.length !== ids.length) {
       throw new AppError(`${label}: options must be this system's ${CATEGORY_NAMES[category]}`, 400);
     }
@@ -111,7 +123,7 @@ export const parseProficiencyGrants = async (
       if (ids.length) throw new AppError(`${label}: offer either options or a group, not both`, 400);
       const isGroup =
         typeof group === 'string' &&
-        Types.ObjectId.isValid(group) &&
+        isHexId(group) &&
         (await SystemListItem.exists({ _id: group, system: systemId, kind: groupKind.kind }));
       if (!isGroup) throw new AppError(`${label}: the group must be one of this system's ${groupKind.name}`, 400);
     }
@@ -158,9 +170,10 @@ export const parseProficiencyGrants = async (
  */
 export const parseStartingLanguages = async (
   raw: unknown,
-  systemId: Types.ObjectId
+  systemId: Types.ObjectId,
+  newLanguages: NewItem[] = []
 ): Promise<ProficiencyGrantInput[]> => {
-  const grants = await parseProficiencyGrants(raw, systemId, 'Starting languages');
+  const grants = await parseProficiencyGrants(raw, systemId, 'Starting languages', newLanguages);
   const other = grants.findIndex((grant) => grant.category !== 'language');
   if (other !== -1) {
     throw new AppError(`Starting languages, proficiency ${other + 1}: starting languages grant languages only`, 400);

@@ -22,6 +22,9 @@ import { assertCastingRulesHold } from './castingInput';
 import { assertPowersFitPowerSystem } from './powerInput';
 import { findPowerGrantUsers, powerGrantReferences } from './powerGrantRefs';
 import { parseRichText } from './richText';
+import { isHexId } from './objectId';
+
+import { FieldErrors } from './fieldErrors';
 
 const AppError = require('./appError');
 
@@ -413,83 +416,100 @@ export const parsePowerSystemInput = async (
 ): Promise<PowerSystemChanges> => {
   const input = (body ?? {}) as Fields;
   const has = (field: string) => input[field] !== undefined;
+  const problems = new FieldErrors();
   const changes: PowerSystemChanges = {};
 
   if (has('name')) {
-    changes.name = text(input.name, POWER_SYSTEM_NAME_MAX_LENGTH, 'name', POWER_SYSTEM_NAME_MIN_LENGTH);
+    await problems.check('name', () => {
+      changes.name = text(input.name, POWER_SYSTEM_NAME_MAX_LENGTH, 'name', POWER_SYSTEM_NAME_MIN_LENGTH);
+    });
   } else if (!stored) {
-    throw new AppError('A power system must have a name', 400);
+    problems.add('name', 'A power system must have a name');
   }
 
-  if (has('description')) changes.description = parseRichText(input.description, 'description') ?? '';
+  if (has('description')) await problems.check('description', () => { changes.description = parseRichText(input.description, 'description') ?? ''; });
 
-  if (has('labels')) changes.labels = parseLabels(input.labels);
+  if (has('labels')) await problems.check('labels', () => { changes.labels = parseLabels(input.labels); });
   else if (!stored) changes.labels = DEFAULT_LABELS;
 
-  if (has('rules')) changes.rules = parseRules(input.rules);
+  if (has('rules')) await problems.check('rules', () => { changes.rules = parseRules(input.rules); });
   else if (!stored) changes.rules = DEFAULT_RULES;
 
-  if (has('formulas')) changes.formulas = parseFormulas(input.formulas);
+  if (has('formulas')) await problems.check('formulas', () => { changes.formulas = parseFormulas(input.formulas); });
   else if (!stored) changes.formulas = DEFAULT_FORMULAS;
 
-  if (has('order')) changes.order = wholeNumber(input.order, 0, RESOURCE_VALUE_MAX, 'order');
+  if (has('order')) await problems.check('order', () => { changes.order = wholeNumber(input.order, 0, RESOURCE_VALUE_MAX, 'order'); });
 
   const storedMaxTier = stored?.maxTier ?? DEFAULT_MAX_TIER;
-  const maxTier = has('maxTier') ? wholeNumber(input.maxTier, MAX_TIER_MIN, MAX_TIER_MAX, 'maxTier') : storedMaxTier;
+  const maxTier = has('maxTier')
+    ? ((await problems.check('maxTier', () => wholeNumber(input.maxTier, MAX_TIER_MIN, MAX_TIER_MAX, 'maxTier'))) ?? storedMaxTier)
+    : storedMaxTier;
   if (has('maxTier') || !stored) changes.maxTier = maxTier;
   if (stored && maxTier < storedMaxTier) {
-    for (const usage of TIER_USAGES) {
-      const found = await usage.findAbove(stored._id, maxTier);
-      if (found.length) {
-        throw new AppError(`Can't lower the max tier to ${maxTier}: ${usage.label} use higher tiers: ${found.join(', ')}`, 400);
+    await problems.check('maxTier', async () => {
+      for (const usage of TIER_USAGES) {
+        const found = await usage.findAbove(stored._id, maxTier);
+        if (found.length) {
+          throw new AppError(`Can't lower the max tier to ${maxTier}: ${usage.label} use higher tiers: ${found.join(', ')}`, 400);
+        }
       }
-    }
+    });
   }
 
   if (has('categories')) {
-    changes.categories = parseCategories(input.categories, stored?.categories ?? []);
-    if (stored) await assertRemovedUnused('categories', stored.categories, changes.categories);
+    await problems.check('categories', async () => {
+      changes.categories = parseCategories(input.categories, stored?.categories ?? []);
+      if (stored) await assertRemovedUnused('categories', stored.categories, changes.categories);
+    });
   } else if (!stored) {
     changes.categories = [];
   }
 
   if (has('components')) {
-    changes.components = parseComponents(input.components, stored?.components ?? []);
-    if (stored) await assertRemovedUnused('components', stored.components, changes.components);
+    await problems.check('components', async () => {
+      changes.components = parseComponents(input.components, stored?.components ?? []);
+      if (stored) await assertRemovedUnused('components', stored.components, changes.components);
+    });
   } else if (!stored) {
     changes.components = [];
   }
 
   let tables = stored?.resourceTables ?? [];
   if (has('resourceTables')) {
-    tables = parseResourceTables(input.resourceTables, stored?.resourceTables ?? [], maxLevel, maxTier);
-    if (stored) await assertRemovedUnused('resourceTables', stored.resourceTables, tables);
-    changes.resourceTables = tables;
+    await problems.check('resourceTables', async () => {
+      tables = parseResourceTables(input.resourceTables, stored?.resourceTables ?? [], maxLevel, maxTier);
+      if (stored) await assertRemovedUnused('resourceTables', stored.resourceTables, tables);
+      changes.resourceTables = tables;
+    });
   } else if (!stored) {
     changes.resourceTables = [];
   } else if (maxTier !== storedMaxTier) {
     try {
       tables = fitTablesToTier(stored.resourceTables, maxTier);
+      changes.resourceTables = tables;
     } catch (error) {
-      throw new AppError(`Can't lower the max tier to ${maxTier}: ${(error as Error).message}`, 400);
+      problems.add('maxTier', `Can't lower the max tier to ${maxTier}: ${(error as Error).message}`);
     }
-    changes.resourceTables = tables;
   }
 
   let multiclassTable = stored?.multiclassTable ?? null;
   if (has('multiclassTable')) {
-    const id = input.multiclassTable;
-    if (id !== null && (typeof id !== 'string' || !Types.ObjectId.isValid(id))) {
-      throw new AppError('multiclassTable must be a resource table id or null', 400);
-    }
-    multiclassTable = id === null ? null : new Types.ObjectId(id as string);
-    changes.multiclassTable = multiclassTable;
+    await problems.check('multiclassTable', () => {
+      const id = input.multiclassTable;
+      if (id !== null && (typeof id !== 'string' || !isHexId(id))) {
+        throw new AppError('multiclassTable must be a resource table id or null', 400);
+      }
+      multiclassTable = id === null ? null : new Types.ObjectId(id as string);
+      changes.multiclassTable = multiclassTable;
+    });
   } else if (!stored) {
     changes.multiclassTable = null;
   }
   if (multiclassTable && !tables.some((table) => table._id.equals(multiclassTable!))) {
-    throw new AppError("The multiclass table must be one of this power system's resource tables", 400);
+    problems.add('multiclassTable', "The multiclass table must be one of this power system's resource tables");
   }
+  // The checks below compare the fields with what uses them: only once every field is valid
+  problems.throwIfAny();
 
   // Turning off a rule (or tier 0) roles and subroles cast with is refused
   if (stored && (changes.rules || changes.labels)) {

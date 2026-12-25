@@ -1,6 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { SystemListKind } from '@mod20/types';
 import { powerGrantReferences } from './powerGrantRefs';
+import { isHexId } from './objectId';
 
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('./appError');
@@ -282,7 +283,7 @@ export const assertSystemListItem = async (
 ): Promise<void> => {
   const valid =
     typeof itemId === 'string' &&
-    Types.ObjectId.isValid(itemId) &&
+    isHexId(itemId) &&
     (await SystemListItem.exists({ _id: itemId, system: systemId, kind }));
   if (!valid) {
     throw new AppError(`${fieldLabel} must be one of this system's ${kind}`, 400);
@@ -302,7 +303,7 @@ export const assertSystemListItems = async (
   const ids = Array.isArray(itemIds) ? itemIds : null;
   const valid =
     ids !== null &&
-    ids.every((id) => typeof id === 'string' && Types.ObjectId.isValid(id)) &&
+    ids.every((id) => typeof id === 'string' && isHexId(id)) &&
     new Set(ids).size === ids.length &&
     (await SystemListItem.countDocuments({ _id: { $in: ids }, system: systemId, kind })) === ids.length;
   if (!valid) {

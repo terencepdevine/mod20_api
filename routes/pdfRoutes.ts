@@ -1,8 +1,13 @@
 import express from 'express';
+import { requireIdParam } from '../utils/objectId';
 const pdfController = require('../controllers/pdfController');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
+
+// Ids in the path must be ids (a 400 otherwise)
+router.param('pdfId', requireIdParam);
+router.param('systemId', requireIdParam);
 
 // All routes require authentication and admin privileges
 router.use(authController.protect);

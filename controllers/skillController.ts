@@ -11,6 +11,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendList } from '../utils/respond';
 import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
+import { atField } from '../utils/fieldErrors';
 
 interface ParsedSkill extends ParsedNamedItem {
   relatedAbility: string | null;
@@ -60,7 +61,7 @@ exports.getSkills = catchAsync(
 exports.saveSkills = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const systemId = await findSystemId(req);
-    const items = await parseSkills(req.body, systemId);
+    const items = await atField('items', () => parseSkills(req.body, systemId));
 
     const session = await mongoose.startSession();
     try {

@@ -8,6 +8,8 @@ import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaI
 import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
 
+import { FieldErrors } from './fieldErrors';
+
 const AppError = require('./appError');
 
 export const BACKGROUND_NAME_MIN_LENGTH = 2;
@@ -52,68 +54,82 @@ export const parseBackgroundInput = async (
 ): Promise<BackgroundChanges> => {
   const input = (body ?? {}) as Fields;
   const has = (field: string) => input[field] !== undefined;
+  const problems = new FieldErrors();
   const changes: BackgroundChanges = { $set: {}, $unset: {} };
 
   if (has('name')) {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (name.length < BACKGROUND_NAME_MIN_LENGTH || name.length > BACKGROUND_NAME_MAX_LENGTH) {
-      throw new AppError(
-        `A background name must have ${BACKGROUND_NAME_MIN_LENGTH} to ${BACKGROUND_NAME_MAX_LENGTH} characters`,
-        400
-      );
-    }
-    changes.$set.name = name;
+    await problems.check('name', () => {
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      if (name.length < BACKGROUND_NAME_MIN_LENGTH || name.length > BACKGROUND_NAME_MAX_LENGTH) {
+        throw new AppError(
+          `A background name must have ${BACKGROUND_NAME_MIN_LENGTH} to ${BACKGROUND_NAME_MAX_LENGTH} characters`,
+          400
+        );
+      }
+      changes.$set.name = name;
+    });
   } else if (!stored) {
-    throw new AppError('A background must have a name', 400);
+    problems.add('name', 'A background must have a name');
   }
 
-  if (has('introduction')) changes.$set.introduction = parseRichText(input.introduction, 'introduction') ?? '';
+  if (has('introduction')) await problems.check('introduction', () => { changes.$set.introduction = parseRichText(input.introduction, 'introduction') ?? ''; });
 
   // 2024: three listed abilities, 3 points, at most 2 per ability, up to 20
   if (input.abilityScoreIncrease === null) {
     changes.$unset.abilityScoreIncrease = '';
   } else if (has('abilityScoreIncrease')) {
-    changes.$set.abilityScoreIncrease = await parseAbilityScoreIncrease(
-      input.abilityScoreIncrease,
-      systemId,
-      'abilityScoreIncrease'
-    );
+    await problems.check('abilityScoreIncrease', async () => {
+      changes.$set.abilityScoreIncrease = await parseAbilityScoreIncrease(
+        input.abilityScoreIncrease,
+        systemId,
+        'abilityScoreIncrease'
+      );
+    });
   }
 
   // 2024: one fixed Origin feat
   if (has('featGrants')) {
-    changes.$set.featGrants = await parseFeatGrants(input.featGrants, systemId, 'Background');
+    await problems.check('featGrants', async () => {
+      changes.$set.featGrants = await parseFeatGrants(input.featGrants, systemId, 'Background');
+    });
   }
 
   // 2024: two fixed skills and a tool (fixed, or a choice from a tool group)
   if (has('proficiencies')) {
-    changes.$set.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Background');
+    await problems.check('proficiencies', async () => {
+      changes.$set.proficiencies = await parseProficiencyGrants(input.proficiencies, systemId, 'Background');
+    });
   }
 
   // 2024: "(A) items and some GP; or (B) 50 GP"
   if (input.startingEquipment === null) {
     changes.$unset.startingEquipment = '';
   } else if (has('startingEquipment')) {
-    changes.$set.startingEquipment = await parseStartingEquipment(
-      input.startingEquipment,
-      systemId,
-      stored?.startingEquipmentOptionIds
-    );
+    await problems.check('startingEquipment', async () => {
+      changes.$set.startingEquipment = await parseStartingEquipment(
+        input.startingEquipment,
+        systemId,
+        stored?.startingEquipmentOptionIds
+      );
+    });
   }
 
-  if (has('images')) changes.$set.images = parseOrderedImages(input.images);
+  if (has('images')) await problems.check('images', () => { changes.$set.images = parseOrderedImages(input.images); });
 
   if (input.backgroundImageId === null || input.backgroundImageId === '') {
     changes.$unset.backgroundImageId = '';
   } else if (has('backgroundImageId')) {
-    if (typeof input.backgroundImageId !== 'string') {
-      throw new AppError('backgroundImageId must be an image id or null', 400);
-    }
-    changes.$set.backgroundImageId = input.backgroundImageId;
+    await problems.check('backgroundImageId', () => {
+      if (typeof input.backgroundImageId !== 'string') {
+        throw new AppError('backgroundImageId must be an image id or null', 400);
+      }
+      changes.$set.backgroundImageId = input.backgroundImageId;
+    });
   }
 
-  if (has('characterSheets')) changes.$set.characterSheets = parseCharacterSheets(input.characterSheets);
-  await assertMediaInSystem(systemId, changes.$set);
+  if (has('characterSheets')) await problems.check('characterSheets', () => { changes.$set.characterSheets = parseCharacterSheets(input.characterSheets); });
+  await problems.check('', () => assertMediaInSystem(systemId, changes.$set));
 
+  problems.throwIfAny();
   return changes;
 };

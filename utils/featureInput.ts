@@ -14,6 +14,7 @@ import { parseScalingAmount } from './scalingAmount';
 import { assertSystemListItems } from './systemListRefs';
 import { parseFeatGrants } from './featGrants';
 import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
+import { isHexId } from './objectId';
 
 const AppError = require('./appError');
 
@@ -140,7 +141,7 @@ const requireName = (value: unknown, label: string): string => {
 // A subdocument id sent to keep an existing entry, as _id
 const keepId = (id: unknown, label: string): { _id?: string } => {
   if (id === undefined || id === null || id === '') return {};
-  if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) throw new AppError(`${label} has an invalid id`, 400);
+  if (typeof id !== 'string' || !isHexId(id)) throw new AppError(`${label} has an invalid id`, 400);
   return { _id: id };
 };
 
@@ -307,7 +308,7 @@ export const parseFeatureInput = async (
     if (!context.levelled) {
       throw new AppError(`A ${context.ownerLabel}'s features can't improve other features`, 400);
     }
-    if (typeof input.improves !== 'string' || !Types.ObjectId.isValid(input.improves)) {
+    if (typeof input.improves !== 'string' || !isHexId(input.improves)) {
       throw new AppError('improves must be a feature id or null', 400);
     }
     changes.$set.improves = input.improves;

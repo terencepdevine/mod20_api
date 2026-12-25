@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import sharp from 'sharp';
@@ -17,6 +16,7 @@ import {
 } from '../utils/mediaFiles';
 import { findMediaUsers, IMAGE_REFERENCES } from '../utils/mediaRefs';
 import { isHexId } from '../utils/objectId';
+import { singleFileUpload } from '../utils/fileUpload';
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
 
@@ -69,15 +69,10 @@ const parseTags = (tags: unknown): string[] => {
   }
 };
 
-// Uploads stay in memory until every check passes
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 10 * 1024 * 1024 // 10MB limit
-  }
-});
+const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
-exports.uploadImageFile = upload.single('image');
+// Uploads stay in memory until every check passes
+exports.uploadImageFile = singleFileUpload('image', IMAGE_MAX_BYTES);
 
 /**
  * Uploads an image to a system's media library. The file is checked with

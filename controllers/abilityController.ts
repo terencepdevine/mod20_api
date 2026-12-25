@@ -10,6 +10,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendList } from '../utils/respond';
 import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
+import { atField } from '../utils/fieldErrors';
 
 const ABBR_MAX_LENGTH = 6;
 
@@ -57,7 +58,7 @@ exports.getAbilities = catchAsync(
 exports.saveAbilities = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const systemId = await findSystemId(req);
-    const items = parseAbilities(req.body);
+    const items = atField('items', () => parseAbilities(req.body));
 
     const session = await mongoose.startSession();
     try {

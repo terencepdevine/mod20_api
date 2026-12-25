@@ -3,6 +3,7 @@ import mongoose, { ClientSession, Model, Types } from 'mongoose';
 import { findSystemId, systemSlugFilter } from '../utils/systemScope';
 import { findItemsInUse, ItemReference } from '../utils/systemListRefs';
 import { parseRichText } from '../utils/richText';
+import { atField } from '../utils/fieldErrors';
 import { sendDeleted, sendItem } from '../utils/respond';
 import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
 
@@ -46,7 +47,7 @@ export const systemScopedHandlers = <TDoc>(
     const unset: Record<string, ''> = {};
     for (const field of richText) {
       if (picked[field] === undefined) continue;
-      const text = picked[field] === null ? undefined : parseRichText(picked[field], field);
+      const text = picked[field] === null ? undefined : atField(field, () => parseRichText(picked[field], field));
       if (text) {
         picked[field] = text;
       } else {

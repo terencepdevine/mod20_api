@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction } from 'express';
-import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 
@@ -10,6 +9,7 @@ const catchAsync = require('../utils/catchAsync');
 import { PDF_LIBRARY_DIR, removePdfFile, uploadBaseName } from '../utils/mediaFiles';
 import { findMediaUsers, PDF_REFERENCES } from '../utils/mediaRefs';
 import { isHexId } from '../utils/objectId';
+import { singleFileUpload } from '../utils/fileUpload';
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
@@ -26,15 +26,10 @@ interface RequestWithFile extends Request {
 // Every PDF starts with this, whatever its name or the type the browser sent
 const PDF_SIGNATURE = Buffer.from('%PDF-');
 
-// Uploads stay in memory until every check passes
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 50 * 1024 * 1024 // 50MB limit
-  }
-});
+const PDF_MAX_BYTES = 50 * 1024 * 1024;
 
-exports.uploadPdfMiddleware = upload.single('pdf');
+// Uploads stay in memory until every check passes
+exports.uploadPdfMiddleware = singleFileUpload('pdf', PDF_MAX_BYTES);
 
 /**
  * Uploads a PDF to a system's library. The content must start like a PDF and

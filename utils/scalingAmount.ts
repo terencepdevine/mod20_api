@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { ScalingAmountInput, ScalingAmountKind } from '@mod20/types';
+import { isHexId } from './objectId';
 
 const Ability = require('../models/abilityModel');
 const AppError = require('./appError');
@@ -53,7 +54,7 @@ export const parseScalingAmount = async (
     case 'abilityModifier': {
       const isAbility =
         typeof ability === 'string' &&
-        Types.ObjectId.isValid(ability) &&
+        isHexId(ability) &&
         (await Ability.exists({ _id: ability, system: systemId }));
       if (!isAbility) throw new AppError(`${label}: ability must be one of this system's abilities`, 400);
       if (minimum === undefined || minimum === null) return { type, ability: ability as string };

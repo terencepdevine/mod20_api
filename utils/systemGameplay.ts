@@ -1,8 +1,9 @@
 import { ClientSession, Types } from 'mongoose';
 import { ProficiencyGrantInput, SystemMulticlassing, SystemUnits } from '@mod20/types';
 import { defaultCurrencies, parseCurrencies, parseUnits, StoredCurrency } from './currencyUnits';
-import { parseStartingLanguages } from './proficiencyGrants';
+import { NewItem, parseStartingLanguages } from './proficiencyGrants';
 import { parseDistance } from './roleColumns';
+import { isHexId } from './objectId';
 
 const Ability = require('../models/abilityModel');
 const Role = require('../models/roleModel');
@@ -205,7 +206,9 @@ const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> =
 export const parseGameplaySettings = async (
   raw: unknown,
   stored: StoredGameplaySettings,
-  systemId?: Types.ObjectId
+  systemId?: Types.ObjectId,
+  // Languages the same update creates, which starting languages can grant
+  newLanguages: NewItem[] = []
 ): Promise<GameplaySettings> => {
   const input = (raw ?? {}) as Record<string, unknown>;
 
@@ -262,7 +265,7 @@ export const parseGameplaySettings = async (
       settings.hitPointAbility = null;
     } else if (
       typeof id === 'string' &&
-      Types.ObjectId.isValid(id) &&
+      isHexId(id) &&
       (await Ability.exists({ _id: id, system: systemId }))
     ) {
       settings.hitPointAbility = new Types.ObjectId(id);
@@ -272,7 +275,7 @@ export const parseGameplaySettings = async (
   }
 
   if (systemId && input.startingLanguages !== undefined) {
-    settings.startingLanguages = await parseStartingLanguages(input.startingLanguages, systemId);
+    settings.startingLanguages = await parseStartingLanguages(input.startingLanguages, systemId, newLanguages);
   }
 
   return settings;

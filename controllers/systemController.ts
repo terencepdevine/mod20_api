@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
 import { parseSystemInput } from '../utils/systemInput';
+import { atField } from '../utils/fieldErrors';
+import { TempKeys } from '../utils/tempKeys';
 import { ProficiencyGrantInput } from '@mod20/types';
 
 // Models
@@ -53,17 +55,19 @@ import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/
 const prepareLanguages = async (
   raw: unknown,
   systemId: Types.ObjectId,
-  startingLanguages: ProficiencyGrantInput[] | undefined
+  startingLanguages: ProficiencyGrantInput[] | undefined,
+  keys: TempKeys
 ) => {
-  const items = await parseSystemLanguages(raw, systemId);
+  const items = await atField('gameplay.languages', () => parseSystemLanguages(raw, systemId, keys));
   if (startingLanguages) {
-    const kept = new Set(items.map((item) => item.id).filter(Boolean));
+    // Kept languages, and new ones (by their key's id)
+    const kept = new Set(items.flatMap((item) => [item.id, item.newId]).filter(Boolean));
     const used = startingLanguages.flatMap((grant) => grant.options).filter((id) => !kept.has(id));
     if (used.length) {
       const names = (await Language.find({ _id: { $in: used } }, 'name')).map(
         (language: { name: string }) => `"${language.name}"`
       );
-      throw new AppError(`Can't remove languages that are in use. ${names.join(', ')} in the starting languages.`, 400);
+      throw new AppError(`Can't remove languages that are in use. ${names.join(', ')} in the starting languages.`, 400, 'gameplay.languages');
     }
   }
   const references = startingLanguages
@@ -221,7 +225,7 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
   // The whole language list, when sent: saved in the transaction below
   const saveLanguages =
     changes.languages !== undefined
-      ? await prepareLanguages(changes.languages, existingSystem._id, gameplaySettings.startingLanguages)
+      ? await prepareLanguages(changes.languages, existingSystem._id, gameplaySettings.startingLanguages, changes.languageKeys ?? new Map())
       : null;
 
   const gameplayUpdate: Record<string, unknown> = { ...existingSystem.gameplay?.toObject(), ...gameplaySettings };

@@ -12,6 +12,9 @@ import { OrderedImage, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { findPowerGrantUsers } from './powerGrantRefs';
 import { parseRichText } from './richText';
+import { isHexId } from './objectId';
+
+import { FieldErrors } from './fieldErrors';
 
 const AppError = require('./appError');
 
@@ -68,7 +71,7 @@ export interface PowerChanges {
 
 type Fields = Record<string, unknown>;
 
-const isId = (value: unknown): value is string => typeof value === 'string' && Types.ObjectId.isValid(value);
+const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
 
 const asObject = (raw: unknown, label: string): Fields => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
@@ -131,13 +134,16 @@ const parseLists = async (
 ) => {
   const Role = require('../models/roleModel');
   const Subrole = require('../models/subroleModel');
+  const problems = new FieldErrors();
   if (input.roles !== undefined) {
-    const ids = idList(input.roles, 'roles');
-    const found = await Role.countDocuments({ _id: { $in: ids }, system: systemId, 'casting.powerSystem': powerSystem._id });
-    if (found !== ids.length) throw new AppError(`roles must be this system's roles that cast with ${powerSystem.name}`, 400);
-    changes.$set.roles = ids;
+    await problems.check('roles', async () => {
+      const ids = idList(input.roles, 'roles');
+      const found = await Role.countDocuments({ _id: { $in: ids }, system: systemId, 'casting.powerSystem': powerSystem._id });
+      if (found !== ids.length) throw new AppError(`roles must be this system's roles that cast with ${powerSystem.name}`, 400);
+      changes.$set.roles = ids;
+    });
   }
-  if (input.subroles !== undefined) {
+  if (input.subroles !== undefined) await problems.check('subroles', async () => {
     const ids = idList(input.subroles, 'subroles');
     const subroles: Array<{ _id: Types.ObjectId; role: Types.ObjectId; casting: Array<{ powerSystem: Types.ObjectId }> }> =
       await Subrole.find({ _id: { $in: ids }, system: systemId }, 'role casting.powerSystem', { skipPopulation: true }).lean();
@@ -156,7 +162,8 @@ const parseLists = async (
       throw new AppError(`subroles must be this system's subroles that cast with ${powerSystem.name}, or whose role does`, 400);
     }
     changes.$set.subroles = ids;
-  }
+  });
+  problems.throwIfAny();
 };
 
 const parseCastingTime = async (raw: unknown, systemId: Types.ObjectId) => {
@@ -272,9 +279,10 @@ export const parsePowerInput = async (
 ): Promise<PowerChanges> => {
   const input = (body ?? {}) as Fields;
   const has = (field: string) => input[field] !== undefined;
+  const problems = new FieldErrors();
   const changes: PowerChanges = { $set: {}, $unset: {} };
   const required = (field: string) => {
-    if (!stored && !has(field)) throw new AppError(`A power must have ${field === 'castingTime' ? 'a casting time' : `a ${field}`}`, 400);
+    if (!stored && !has(field)) problems.add(field, `A power must have ${field === 'castingTime' ? 'a casting time' : `a ${field}`}`);
   };
 
   if (stored && has('powerSystem') && String(input.powerSystem) !== stored.powerSystem.toString()) {
@@ -283,102 +291,119 @@ export const parsePowerInput = async (
 
   required('name');
   if (has('name')) {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (name.length < POWER_NAME_MIN_LENGTH || name.length > POWER_NAME_MAX_LENGTH) {
-      throw new AppError(`A power name must have ${POWER_NAME_MIN_LENGTH} to ${POWER_NAME_MAX_LENGTH} characters`, 400);
-    }
-    changes.$set.name = name;
+    await problems.check('name', () => {
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      if (name.length < POWER_NAME_MIN_LENGTH || name.length > POWER_NAME_MAX_LENGTH) {
+        throw new AppError(`A power name must have ${POWER_NAME_MIN_LENGTH} to ${POWER_NAME_MAX_LENGTH} characters`, 400);
+      }
+      changes.$set.name = name;
+    });
   }
 
   required('tier');
   if (has('tier')) {
-    const tier = whole(input.tier, 0, powerSystem.maxTier, 'tier');
-    if (tier === 0 && !powerSystem.labels.tierZero) throw new AppError(`${powerSystem.name} has no tier 0`, 400);
-    changes.$set.tier = tier;
+    await problems.check('tier', () => {
+      const tier = whole(input.tier, 0, powerSystem.maxTier, 'tier');
+      if (tier === 0 && !powerSystem.labels.tierZero) throw new AppError(`${powerSystem.name} has no tier 0`, 400);
+      changes.$set.tier = tier;
+    });
   }
 
   if (has('category')) {
-    const category = powerSystem.categories.find((item) => isId(input.category) && item._id.equals(input.category));
-    if (!category) throw new AppError(`category must be one of ${powerSystem.name}'s categories`, 400);
-    changes.$set.category = category._id.toString();
+    await problems.check('category', () => {
+      const category = powerSystem.categories.find((item) => isId(input.category) && item._id.equals(input.category));
+      if (!category) throw new AppError(`category must be one of ${powerSystem.name}'s categories`, 400);
+      changes.$set.category = category._id.toString();
+    });
   } else if (!stored && powerSystem.categories.length) {
-    throw new AppError('A power must have a category', 400);
+    problems.add('category', 'A power must have a category');
   }
 
-  await parseLists(input, systemId, powerSystem, changes);
+  await problems.check('', () => parseLists(input, systemId, powerSystem, changes));
 
-  optionalRichText(input, 'description', changes);
-  optionalRichText(input, 'higherTiers', changes);
-  optionalRichText(input, 'tierZeroUpgrade', changes);
+  for (const field of ['description', 'higherTiers', 'tierZeroUpgrade'] as const) {
+    await problems.check(field, () => optionalRichText(input, field, changes));
+  }
 
   if (has('ritual')) {
-    if (typeof input.ritual !== 'boolean') throw new AppError('ritual must be true or false', 400);
-    if (input.ritual && !powerSystem.rules.ritual.enabled) {
-      throw new AppError(`${powerSystem.name} has no ${powerSystem.rules.ritual.label.toLowerCase()}s`, 400);
-    }
-    changes.$set.ritual = input.ritual;
+    await problems.check('ritual', () => {
+      if (typeof input.ritual !== 'boolean') throw new AppError('ritual must be true or false', 400);
+      if (input.ritual && !powerSystem.rules.ritual.enabled) {
+        throw new AppError(`${powerSystem.name} has no ${powerSystem.rules.ritual.label.toLowerCase()}s`, 400);
+      }
+      changes.$set.ritual = input.ritual;
+    });
   }
 
   required('castingTime');
-  if (has('castingTime')) changes.$set.castingTime = await parseCastingTime(input.castingTime, systemId);
+  if (has('castingTime')) await problems.check('castingTime', async () => { changes.$set.castingTime = await parseCastingTime(input.castingTime, systemId); });
 
   required('range');
-  if (has('range')) changes.$set.range = parseRange(input.range);
+  if (has('range')) await problems.check('range', () => { changes.$set.range = parseRange(input.range); });
 
   if (input.area === null) {
     changes.$unset.area = '';
   } else if (has('area')) {
-    const area = asObject(input.area, 'area');
-    const shape = await findListItem(systemId, 'area-shapes', area.shape, 'area.shape');
-    changes.$set.area = { shape: shape._id.toString(), size: whole(area.size, 1, POWER_DISTANCE_MAX, 'area.size') };
+    await problems.check('area', async () => {
+      const area = asObject(input.area, 'area');
+      const shape = await findListItem(systemId, 'area-shapes', area.shape, 'area.shape');
+      changes.$set.area = { shape: shape._id.toString(), size: whole(area.size, 1, POWER_DISTANCE_MAX, 'area.size') };
+    });
   }
 
-  if (has('components')) changes.$set.components = await parseComponents(input.components, systemId, powerSystem);
+  if (has('components')) await problems.check('components', async () => { changes.$set.components = await parseComponents(input.components, systemId, powerSystem); });
 
   required('duration');
-  if (has('duration')) changes.$set.duration = await parseDuration(input.duration, systemId, powerSystem);
+  if (has('duration')) await problems.check('duration', async () => { changes.$set.duration = await parseDuration(input.duration, systemId, powerSystem); });
 
   if (input.resourceCost === null) {
     changes.$unset.resourceCost = '';
   } else if (has('resourceCost')) {
-    if (!powerSystem.resourceTables.some((table) => table.kind === 'pool' || table.kind === 'capacity')) {
-      throw new AppError(`${powerSystem.name} has no pool or capacity tables, so powers have no resource cost`, 400);
-    }
-    changes.$set.resourceCost = whole(input.resourceCost, 0, POWER_AMOUNT_MAX, 'resourceCost');
+    await problems.check('resourceCost', () => {
+      if (!powerSystem.resourceTables.some((table) => table.kind === 'pool' || table.kind === 'capacity')) {
+        throw new AppError(`${powerSystem.name} has no pool or capacity tables, so powers have no resource cost`, 400);
+      }
+      changes.$set.resourceCost = whole(input.resourceCost, 0, POWER_AMOUNT_MAX, 'resourceCost');
+    });
   }
 
-  if (has('damageTypes')) changes.$set.damageTypes = await assertListItems(systemId, 'damage-types', input.damageTypes, 'damageTypes');
-  if (has('conditions')) changes.$set.conditions = await assertListItems(systemId, 'conditions', input.conditions, 'conditions');
+  if (has('damageTypes')) await problems.check('damageTypes', async () => { changes.$set.damageTypes = await assertListItems(systemId, 'damage-types', input.damageTypes, 'damageTypes'); });
+  if (has('conditions')) await problems.check('conditions', async () => { changes.$set.conditions = await assertListItems(systemId, 'conditions', input.conditions, 'conditions'); });
 
   if (input.savingThrow === null) {
     changes.$set.savingThrow = null;
   } else if (has('savingThrow')) {
-    const Ability = require('../models/abilityModel');
-    if (!isId(input.savingThrow) || !(await Ability.exists({ _id: input.savingThrow, system: systemId }))) {
-      throw new AppError("savingThrow must be one of this system's abilities, or null", 400);
-    }
-    changes.$set.savingThrow = input.savingThrow;
+    await problems.check('savingThrow', async () => {
+      const Ability = require('../models/abilityModel');
+      if (!isId(input.savingThrow) || !(await Ability.exists({ _id: input.savingThrow, system: systemId }))) {
+        throw new AppError("savingThrow must be one of this system's abilities, or null", 400);
+      }
+      changes.$set.savingThrow = input.savingThrow;
+    });
   }
 
   if (input.attack === null) {
     changes.$set.attack = null;
   } else if (has('attack')) {
-    if (!POWER_ATTACKS.includes(input.attack as PowerAttack)) throw new AppError('attack must be "melee", "ranged" or null', 400);
-    changes.$set.attack = input.attack;
+    await problems.check('attack', () => {
+      if (!POWER_ATTACKS.includes(input.attack as PowerAttack)) throw new AppError('attack must be "melee", "ranged" or null', 400);
+      changes.$set.attack = input.attack;
+    });
   }
 
-  if (has('images')) changes.$set.images = parseOrderedImages(input.images);
-  await assertMediaInSystem(systemId, changes.$set);
+  if (has('images')) await problems.check('images', () => { changes.$set.images = parseOrderedImages(input.images); });
+  await problems.check('', () => assertMediaInSystem(systemId, changes.$set));
 
   // Tier text follows the tier: higher tiers for 1 and up, the upgrade for 0
   const tier = (changes.$set.tier as number | undefined) ?? stored?.tier;
   const final = (field: 'higherTiers' | 'tierZeroUpgrade') =>
     field in changes.$unset ? undefined : ((changes.$set[field] as string | undefined) ?? stored?.[field]);
-  if (tier === 0 && final('higherTiers')) throw new AppError(`higherTiers is for tier 1 and up; remove it for a tier 0 power`, 400);
+  if (tier === 0 && final('higherTiers')) problems.add('higherTiers', 'higherTiers is for tier 1 and up; remove it for a tier 0 power');
   if (tier !== undefined && tier > 0 && final('tierZeroUpgrade')) {
-    throw new AppError('tierZeroUpgrade is for tier 0 powers only; remove it for a higher tier', 400);
+    problems.add('tierZeroUpgrade', 'tierZeroUpgrade is for tier 0 powers only; remove it for a higher tier');
   }
 
+  problems.throwIfAny();
   return changes;
 };
 

@@ -20,6 +20,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendList } from '../utils/respond';
 import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
+import { isHexId } from '../utils/objectId';
 
 const NAME_MAX_LENGTH = 40;
 
@@ -120,7 +121,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
     namesBySlug.set(slug, trimmedName);
 
     if (id !== undefined) {
-      if (typeof id !== 'string' || !Types.ObjectId.isValid(id)) {
+      if (typeof id !== 'string' || !isHexId(id)) {
         throw new AppError(`${position} has an invalid id`, 400);
       }
       if (ids.has(id)) throw new AppError(`${position} appears twice`, 400);
@@ -130,7 +131,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
     const otherLink = SYSTEM_LIST_LINK_FIELDS.find((field) => field !== linkField && input[field] !== undefined);
     if (otherLink) throw new AppError(`The ${kind} list has no ${otherLink}`, 400);
     const link = linkField && input[linkField];
-    if (link !== undefined && (typeof link !== 'string' || !Types.ObjectId.isValid(link))) {
+    if (link !== undefined && (typeof link !== 'string' || !isHexId(link))) {
       throw new AppError(`${position} has an invalid ${linkField}`, 400);
     }
 
