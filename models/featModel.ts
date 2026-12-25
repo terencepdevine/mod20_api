@@ -113,7 +113,9 @@ const featSchema = new Schema<FeatDocument>(
   },
   {
     timestamps: true,
-    toJSON: { virtuals: true },
+    // minimize: false keeps prerequisites in responses when it's empty ({}):
+    // FeatType always has it
+    toJSON: { virtuals: true, minimize: false },
     toObject: { virtuals: true }
   }
 );

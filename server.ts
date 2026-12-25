@@ -10,16 +10,23 @@ dotenv.config({ path: './config.env' });
 
 import app from './app';
 
-if (!process.env.DATABASE || !process.env.DATABASE_PASSWORD) {
-  throw new Error(
-    'DATABASE or DATABASE_PASSWORD is not set in environment variables.'
-  );
+// Settings the API can't run without. Only their names are printed, never values.
+const missing = [
+  !process.env.DATABASE && 'DATABASE',
+  process.env.DATABASE?.includes('<PASSWORD>') && !process.env.DATABASE_PASSWORD && 'DATABASE_PASSWORD',
+  !process.env.JWT_SECRET && 'JWT_SECRET'
+].filter(Boolean);
+if (missing.length) {
+  console.error(`Can't start: ${missing.join(', ')} not set. Add them to config.env (see config.env.example).`);
+  process.exit(1);
+}
+// Password reset emails need these; everything else works without them
+const missingEmail = ['EMAIL_FROM', 'CLIENT_URL'].filter((name) => !process.env[name]);
+if (missingEmail.length) {
+  console.warn(`Password reset emails are off until ${missingEmail.join(' and ')} are set in config.env.`);
 }
 
-const DB = process.env.DATABASE.replace(
-  '<PASSWORD>',
-  process.env.DATABASE_PASSWORD
-);
+const DB = (process.env.DATABASE as string).replace('<PASSWORD>', process.env.DATABASE_PASSWORD ?? '');
 
 // Filters drop fields the schema doesn't define. This is Mongoose 6's default;
 // Mongoose 7 changes it, so it's set explicitly.

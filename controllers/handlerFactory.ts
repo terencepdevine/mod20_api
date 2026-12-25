@@ -4,6 +4,7 @@ import { Model, PopulateOptions } from 'mongoose';
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const APIFeatures = require('../utils/apiFeatures');
+import { sendDeleted, sendItem, sendList } from '../utils/respond';
 
 /**
  * Generic CRUD handlers for top-level collections addressed by id
@@ -19,10 +20,7 @@ export const deleteOne = <T>(EntityModel: Model<T>) =>
       return next(new AppError('No document found with that ID', 404));
     }
 
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    sendDeleted(res);
   });
 
 export const updateOne = <T>(EntityModel: Model<T>) =>
@@ -36,22 +34,14 @@ export const updateOne = <T>(EntityModel: Model<T>) =>
       return next(new AppError('No document found with that ID', 404));
     }
 
-    res.status(200).json({
-      status: 'success',
-      data: {
-        data: doc
-      }
-    });
+    sendItem(res, doc);
   });
 
 export const createOne = <T>(EntityModel: Model<T>) =>
   catchAsync(async (req: Request, res: Response) => {
     const doc = await EntityModel.create(req.body);
 
-    res.status(201).json({
-      status: 'success',
-      data: doc
-    });
+    sendItem(res, doc, 201);
   });
 
 export const getOne = <T>(EntityModel: Model<T>, popOptions?: PopulateOptions) =>
@@ -63,10 +53,7 @@ export const getOne = <T>(EntityModel: Model<T>, popOptions?: PopulateOptions) =
       return next(new AppError('No document found with that ID', 404));
     }
 
-    res.status(200).json({
-      status: 'success',
-      data: doc
-    });
+    sendItem(res, doc);
   });
 
 export const getAll = <T>(EntityModel: Model<T>) =>
@@ -78,9 +65,5 @@ export const getAll = <T>(EntityModel: Model<T>) =>
       .paginate();
     const doc = await features.query;
 
-    res.status(200).json({
-      status: 'success',
-      results: doc.length,
-      data: doc
-    });
+    sendList(res, doc);
   });

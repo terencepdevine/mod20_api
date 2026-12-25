@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { parseSubroleInput, SubroleSaveData } from '../utils/subroleInput';
 import { assertNoSharedPowerSystems } from '../utils/castingInput';
 import { prunePowerListsForSubrole, removeFromPowerLists } from '../utils/powerLists';
+import { assertNotInPowerGrantFilters } from '../utils/powerGrantRefs';
 import { toSlug } from '../utils/slug';
 
 const Subrole = require('../models/subroleModel');
@@ -11,6 +12,7 @@ const Feature = require('../models/featureModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Subrole routes are nested under /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles
 
@@ -80,11 +82,7 @@ exports.getSubroles = catchAsync(async (req: Request, res: Response) => {
   const { role } = await findRole(req);
   const subroles = await Subrole.find({ role: role._id }).sort('name');
 
-  res.status(200).json({
-    status: 'success',
-    results: subroles.length,
-    data: { subroles }
-  });
+  sendList(res, subroles);
 });
 
 exports.getSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -94,10 +92,7 @@ exports.getSubrole = catchAsync(async (req: Request, res: Response, next: NextFu
   });
   if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));
 
-  res.status(200).json({
-    status: 'success',
-    data: { subrole }
-  });
+  sendItem(res, subrole);
 });
 
 exports.createSubrole = catchAsync(async (req: Request, res: Response) => {
@@ -110,10 +105,7 @@ exports.createSubrole = catchAsync(async (req: Request, res: Response) => {
   // Re-fetch so the response is the populated SubroleType shape
   const subrole = await Subrole.findById(created._id);
 
-  res.status(201).json({
-    status: 'success',
-    data: { subrole }
-  });
+  sendItem(res, subrole, 201);
 });
 
 exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -136,17 +128,23 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
   // Power lists only hold subroles that cast with the power's system, or whose role does
   if (data.casting) await prunePowerListsForSubrole(subrole._id, { casting: data.casting }, role);
 
-  res.status(200).json({
-    status: 'success',
-    data: { subrole }
-  });
+  sendItem(res, subrole);
 });
 
 exports.deleteSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { role } = await findRole(req);
-  const subrole = await Subrole.findOneAndDelete(subroleFilter(role, req.params.subroleSlug), {
-    skipPopulation: true
+  const found = await Subrole.findOne(subroleFilter(role, req.params.subroleSlug), 'name', { skipPopulation: true });
+  if (!found) return next(new AppError('No subrole found with that slug for this role', 404));
+
+  // Refused while a power grant choice picks from its list (its own
+  // features' grants go with it)
+  await assertNotInPowerGrantFilters({
+    subroleIds: [found._id],
+    owners: [found._id],
+    label: `the subrole "${found.name}"`
   });
+
+  const subrole = await Subrole.findOneAndDelete({ _id: found._id }, { skipPopulation: true });
   if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));
 
   await Promise.all([
@@ -154,8 +152,5 @@ exports.deleteSubrole = catchAsync(async (req: Request, res: Response, next: Nex
     removeFromPowerLists({ subroleIds: [subrole._id] })
   ]);
 
-  res.status(204).json({
-    status: 'success',
-    data: null
-  });
+  sendDeleted(res);
 });

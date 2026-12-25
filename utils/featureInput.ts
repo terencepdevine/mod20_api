@@ -8,7 +8,7 @@ import {
   TraitRecharge,
   WeaponKind
 } from '@mod20/types';
-import { hasRichText } from './richText';
+import { parseRichText } from './richText';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { parseScalingAmount } from './scalingAmount';
 import { assertSystemListItems } from './systemListRefs';
@@ -182,11 +182,10 @@ const parseFeatureChoices = async (raw: unknown, context: FeatureOwnerContext): 
       const optionName = requireName(fields.name, `${label}, option ${optionIndex + 1}`);
       const optionLabel = `${label}, option "${optionName}"`;
 
-      const { description, minLevel, prerequisite } = fields;
-      if (description !== undefined && description !== null && typeof description !== 'string') {
-        throw new AppError(`${optionLabel}: description must be text`, 400);
-      }
-      if (typeof description === 'string' && description.length > OPTION_DESCRIPTION_MAX_LENGTH) {
+      const { minLevel, prerequisite } = fields;
+      // Rich text; null clears it
+      const description = fields.description === null ? undefined : parseRichText(fields.description, `${optionLabel}: description`);
+      if (description && description.length > OPTION_DESCRIPTION_MAX_LENGTH) {
         throw new AppError(`${optionLabel}: description is too long`, 400);
       }
       if (prerequisite !== undefined && prerequisite !== null && typeof prerequisite !== 'string') {
@@ -201,8 +200,7 @@ const parseFeatureChoices = async (raw: unknown, context: FeatureOwnerContext): 
       return {
         ...keepId(fields.id, optionLabel),
         name: optionName,
-        // Rich text; an empty editor means none
-        ...(hasRichText(description) && { description: (description as string).trim() }),
+        ...(description && { description }),
         ...(hasMinLevel && { minLevel: parseLevel(minLevel, context.maxLevel, `${optionLabel}: minLevel`) }),
         ...(prerequisiteText && { prerequisite: prerequisiteText })
       };
@@ -281,11 +279,9 @@ export const parseFeatureInput = async (
   }
 
   if (input.description !== undefined) {
-    const { description } = input;
-    if (description !== null && typeof description !== 'string') {
-      throw new AppError('description must be text', 400);
-    }
-    if (hasRichText(description)) changes.$set.description = (description as string).trim();
+    // Rich text; null or an empty editor removes it
+    const description = input.description === null ? undefined : parseRichText(input.description, 'description');
+    if (description) changes.$set.description = description;
     else changes.$unset.description = '';
   }
 

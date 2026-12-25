@@ -1,24 +1,23 @@
 import mongoose, { Types } from 'mongoose';
 import type { ItemReference } from './systemListRefs';
 
+const AppError = require('./appError');
+
 /**
  * Everywhere power grants are stored: features (of roles, subroles, feats and
  * backgrounds), race traits and race lineage levels. prefix is the query
- * path to the grants; everyGrant the update path to every grant, through
- * each array level.
+ * path to the grants.
  */
 export const POWER_GRANT_PLACES = [
-  { modelName: 'Feature', prefix: 'powerGrants', everyGrant: 'powerGrants.$[]', usedBy: 'features (power grants)' },
+  { modelName: 'Feature', prefix: 'powerGrants', usedBy: 'features (power grants)' },
   {
     modelName: 'Race',
     prefix: 'traits.powerGrants',
-    everyGrant: 'traits.$[].powerGrants.$[]',
     usedBy: 'race traits (power grants)'
   },
   {
     modelName: 'Race',
     prefix: 'lineages.options.levels.powerGrants',
-    everyGrant: 'lineages.$[].options.$[].levels.$[].powerGrants.$[]',
     usedBy: 'race lineages (power grants)'
   }
 ] as const;
@@ -48,12 +47,30 @@ export const findPowerGrantUsers = async (
   return found;
 };
 
-/** Takes deleted roles and subroles out of power grant choice filters */
-export const removeFromPowerGrantFilters = async (roleIds: Types.ObjectId[], subroleIds: Types.ObjectId[]): Promise<void> => {
-  for (const { modelName, prefix, everyGrant } of POWER_GRANT_PLACES) {
-    await mongoose.model(modelName).updateMany(
-      { $or: [{ [`${prefix}.filter.roles`]: { $in: roleIds } }, { [`${prefix}.filter.subroles`]: { $in: subroleIds } }] },
-      { $pull: { [`${everyGrant}.filter.roles`]: { $in: roleIds }, [`${everyGrant}.filter.subroles`]: { $in: subroleIds } } }
-    );
+/**
+ * Refuses deleting roles or subroles that a power grant choice filters by
+ * ("Choose 2 Wizard spells"): taking them out of the filter would widen it,
+ * and an empty filter means any power. Grants on the features of what's being
+ * deleted (owners: the role, its subroles) go with it and don't count.
+ * label names what's deleted, e.g. 'the role "Wizard"'.
+ */
+export const assertNotInPowerGrantFilters = async ({
+  roleIds = [],
+  subroleIds = [],
+  owners,
+  label
+}: {
+  roleIds?: Types.ObjectId[];
+  subroleIds?: Types.ObjectId[];
+  owners: Types.ObjectId[];
+  label: string;
+}): Promise<void> => {
+  const users = await findPowerGrantUsers(
+    { type: 'choice', $or: [{ 'filter.roles': { $in: roleIds } }, { 'filter.subroles': { $in: subroleIds } }] },
+    // Races have no owner field, so all of them count
+    { entity: { $nin: owners } }
+  );
+  if (users.length) {
+    throw new AppError(`Can't delete ${label}: power grant choices pick from its list. Used by ${users.join('; ')}.`, 400);
   }
 };

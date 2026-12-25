@@ -4,6 +4,7 @@ import { findSystemId, systemSlugFilter as roleFilter } from '../utils/systemSco
 import { parseRoleInput } from '../utils/roleInput';
 import { assertNoSharedPowerSystems } from '../utils/castingInput';
 import { prunePowerListsForRole, removeFromPowerLists } from '../utils/powerLists';
+import { assertNotInPowerGrantFilters } from '../utils/powerGrantRefs';
 
 const Role = require('../models/roleModel');
 const Feature = require('../models/featureModel');
@@ -12,6 +13,7 @@ const System = require('../models/systemModel');
 const SystemCharacter = require('../models/systemCharacterModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Role routes are nested under /api/v1/systems/:systemSlug/roles
 
@@ -57,11 +59,7 @@ exports.getAllRoles = catchAsync(
   async (req: Request, res: Response) => {
     const roles = await Role.find({ system: await findSystemId(req) }).sort('name');
 
-    res.status(200).json({
-      status: 'success',
-      results: roles.length,
-      data: roles
-    });
+    sendList(res, roles);
   }
 );
 
@@ -82,12 +80,7 @@ exports.getRole = catchAsync(
       showInTable: true
     });
 
-    res.status(200).json({
-      status: 'success',
-      data: {
-        role: { ...role.toJSON(), subroleFeatureLevels: subroleFeatureLevels.sort((a, b) => a - b) }
-      }
-    });
+    sendItem(res, { ...role.toJSON(), subroleFeatureLevels: subroleFeatureLevels.sort((a, b) => a - b) });
   }
 );
 
@@ -128,12 +121,7 @@ exports.createRole = catchAsync(
     // Re-fetch so the response is the populated RoleType shape
     const populatedRole = await Role.findById(newRole._id);
 
-    res.status(201).json({
-      status: 'success',
-      data: {
-        role: populatedRole
-      }
-    });
+    sendItem(res, populatedRole, 201);
   }
 );
 
@@ -190,22 +178,29 @@ exports.updateRole = catchAsync(
     // Power lists only hold roles (and subroles) that cast with the power's system
     if (data.casting) await prunePowerListsForRole(stored._id, { casting: data.casting });
 
-    res.status(200).json({
-      status: 'success',
-      data: {
-        role: role
-      }
-    });
+    sendItem(res, role);
   }
 );
 
 exports.deleteRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const role = await Role.findOneAndDelete(await roleFilter(req));
+    const found = await Role.findOne(await roleFilter(req), 'name', { skipPopulation: true });
+    if (!found) return next(new AppError('No Role found with that slug', 404));
+
+    // Refused while a power grant choice picks from its list or a subrole's
+    // (its own features' grants go with it)
+    const subroleIds = await Subrole.distinct('_id', { role: found._id });
+    await assertNotInPowerGrantFilters({
+      roleIds: [found._id],
+      subroleIds,
+      owners: [found._id, ...subroleIds],
+      label: `the role "${found.name}"`
+    });
+
+    const role = await Role.findOneAndDelete({ _id: found._id });
     if (!role) return next(new AppError('No Role found with that slug', 404));
 
     // Its features, its subroles and their features
-    const subroleIds = await Subrole.distinct('_id', { role: role._id });
     await Promise.all([
       Feature.deleteMany({ entity: role._id, entityType: 'Role' }),
       Feature.deleteMany({ entity: { $in: subroleIds }, entityType: 'Subrole' }),
@@ -222,10 +217,7 @@ exports.deleteRole = catchAsync(
       );
     }
 
-    res.status(204).json({
-      status: 'success',
-      data: null
-    });
+    sendDeleted(res);
   }
 );
 

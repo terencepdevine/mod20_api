@@ -1,4 +1,4 @@
-const express = require('express');
+import express from 'express';
 const pdfController = require('../controllers/pdfController');
 const authController = require('../controllers/authController');
 

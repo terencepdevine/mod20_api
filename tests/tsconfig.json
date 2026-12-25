@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "mongoose", "jest"]
+  },
+  "include": ["**/*.ts", "../server.ts", "../app.ts", "../controllers", "../models", "../routes", "../utils"],
+  "exclude": []
+}

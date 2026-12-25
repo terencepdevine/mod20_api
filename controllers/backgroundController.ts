@@ -8,6 +8,7 @@ const Background = require('../models/backgroundModel');
 const Feature = require('../models/featureModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Background routes are nested under /api/v1/systems/:systemSlug/backgrounds
 
@@ -39,11 +40,7 @@ const toUpdate = ({ $set, $unset }: BackgroundChanges) => ({ $set, ...(Object.ke
 exports.getAllBackgrounds = catchAsync(async (req: Request, res: Response) => {
   const backgrounds = await Background.find({ system: await findSystemId(req) }).sort('name');
 
-  res.status(200).json({
-    status: 'success',
-    results: backgrounds.length,
-    data: { backgrounds }
-  });
+  sendList(res, backgrounds);
 });
 
 exports.getBackground = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -54,10 +51,7 @@ exports.getBackground = catchAsync(async (req: Request, res: Response, next: Nex
   );
   if (!background) return next(notFound());
 
-  res.status(200).json({
-    status: 'success',
-    data: { background }
-  });
+  sendItem(res, background);
 });
 
 exports.createBackground = catchAsync(async (req: Request, res: Response) => {
@@ -70,10 +64,7 @@ exports.createBackground = catchAsync(async (req: Request, res: Response) => {
   // Re-fetch so the response is the populated BackgroundType shape
   const background = await Background.findById(created._id, null, { populateFeatures: true });
 
-  res.status(201).json({
-    status: 'success',
-    data: { background }
-  });
+  sendItem(res, background, 201);
 });
 
 exports.updateBackground = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -97,10 +88,7 @@ exports.updateBackground = catchAsync(async (req: Request, res: Response, next: 
   });
   if (!background) return next(notFound());
 
-  res.status(200).json({
-    status: 'success',
-    data: { background }
-  });
+  sendItem(res, background);
 });
 
 // Deletes the background and its features
@@ -117,8 +105,5 @@ exports.deleteBackground = catchAsync(async (req: Request, res: Response, next: 
     Feature.deleteMany({ entity: background._id, entityType: 'Background' })
   ]);
 
-  res.status(204).json({
-    status: 'success',
-    data: null
-  });
+  sendDeleted(res);
 });

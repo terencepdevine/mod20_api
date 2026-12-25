@@ -9,6 +9,7 @@ const Skill = require('../models/skillModel');
 const Ability = require('../models/abilityModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendList } from '../utils/respond';
 
 interface ParsedSkill extends ParsedNamedItem {
   relatedAbility: string | null;
@@ -48,11 +49,7 @@ exports.getSkills = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const items = await findSkills(await findSystemId(req));
 
-    res.status(200).json({
-      status: 'success',
-      results: items.length,
-      data: { items }
-    });
+    sendList(res, items);
   }
 );
 
@@ -81,10 +78,6 @@ exports.saveSkills = catchAsync(
 
     const saved = await findSkills(systemId);
 
-    res.status(200).json({
-      status: 'success',
-      results: saved.length,
-      data: { items: saved }
-    });
+    sendList(res, saved);
   }
 );

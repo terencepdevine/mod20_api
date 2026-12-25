@@ -1,5 +1,4 @@
 import { Types } from 'mongoose';
-import { removeFromPowerGrantFilters } from './powerGrantRefs';
 
 const Power = require('../models/powerModel');
 const Subrole = require('../models/subroleModel');
@@ -9,7 +8,7 @@ type CastingOwner = { casting?: Array<{ powerSystem: Types.ObjectId | string }> 
 const castingIds = (owner: CastingOwner | null | undefined): Types.ObjectId[] =>
   (owner?.casting ?? []).map((entry) => new Types.ObjectId(entry.powerSystem.toString()));
 
-/** Takes deleted roles and subroles off every power list and power grant filter */
+/** Takes deleted roles and subroles off every power list */
 export const removeFromPowerLists = async ({
   roleIds = [],
   subroleIds = []
@@ -22,7 +21,6 @@ export const removeFromPowerLists = async ({
     { $or: [{ roles: { $in: roleIds } }, { subroles: { $in: subroleIds } }] },
     { $pull: { roles: { $in: roleIds }, subroles: { $in: subroleIds } } }
   );
-  await removeFromPowerGrantFilters(roleIds, subroleIds);
 };
 
 /**

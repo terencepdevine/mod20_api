@@ -1,7 +1,7 @@
-const sanitizeHtml = require('sanitize-html');
 const express = require('express');
 
 import path from 'path';
+import { rejectUnderscoreId } from './utils/rejectUnderscoreId';
 import { Request, Response, NextFunction } from 'express';
 
 const cors = require('cors');
@@ -42,7 +42,9 @@ const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
   skipSuccessfulRequests: true,
-  message: 'Too many failed attempts from this IP, please try again in 15 minutes.'
+  // As JSON, like every other error
+  handler: (req: Request, res: Response, next: NextFunction) =>
+    next(new AppError('Too many failed attempts from this IP, please try again in 15 minutes.', 429))
 });
 app.use(
   [
@@ -61,12 +63,19 @@ if (process.env.NODE_ENV === 'development') {
 
 // Body parser, reading data from body into req.body
 app.use(express.json({ limit: '10mb' }));
+// Records use id, never _id
+app.use(rejectUnderscoreId);
 
 // Uploads are written to paths relative to the working directory
 // (e.g. 'public/img/media'), so serve them from the same place. Using
 // __dirname would point at dist/ when running the compiled build.
 const publicDir = path.resolve('public');
-app.use('/public', express.static(publicDir));
+// Files are served as their extension's type, never sniffed into another
+// (an upload read as HTML would run as a page on this origin)
+const publicFiles = express.static(publicDir, {
+  setHeaders: (res: Response) => res.setHeader('X-Content-Type-Options', 'nosniff')
+});
+app.use('/public', publicFiles);
 
 // Data sanitization against NoSQL query injection
 app.use(mongoSanitize());
@@ -74,52 +83,10 @@ app.use(mongoSanitize());
 // Prevent HTTP parameter pollution (duplicate query string keys)
 app.use(hpp());
 
-// Data sanitization whitelist
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const sanitizeOptions = {
-    allowedTags: [
-      'h1',
-      'h2',
-      'h3',
-      'h4',
-      'h5',
-      'h6',
-      'p',
-      'b',
-      'i',
-      'strong',
-      'em',
-      'blockquote',
-      'ul',
-      'ol',
-      'li',
-      'a'
-    ],
-    allowedAttributes: {
-      'a': ['href', 'target', 'rel']
-    }
-  };
-
-  // Handle nested introduction object (new structure)
-  if (req.body.introduction && typeof req.body.introduction === 'object') {
-    if (req.body.introduction.introduction) {
-      req.body.introduction.introduction = sanitizeHtml(req.body.introduction.introduction, sanitizeOptions);
-    }
-  }
-  // Handle flat introduction string (legacy - can be removed eventually)
-  else if (req.body.introduction && typeof req.body.introduction === 'string') {
-    req.body.introduction = sanitizeHtml(req.body.introduction, sanitizeOptions);
-  }
-
-  if (req.body.description) {
-    req.body.description = sanitizeHtml(req.body.description, sanitizeOptions);
-  }
-
-  next();
-});
+// Rich text is cleaned by each field's parser (utils/richText.ts)
 
 // Serving static files
-app.use(express.static(publicDir));
+app.use(publicFiles);
 
 // Routes
 app.use('/api/v1/systems', systemRouter);

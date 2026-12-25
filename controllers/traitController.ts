@@ -7,6 +7,7 @@ const Race = require('../models/raceModel');
 const handlers = systemScopedHandlers(Trait, {
   name: 'trait',
   fields: ['name', 'description', 'order'],
+  richText: ['description'],
   // Races link traits (traits[].trait) and subraces may hide them (hiddenParentTraits)
   onDelete: async (trait) => {
     await Race.updateMany(

@@ -10,6 +10,7 @@ const Equipment = require('../models/equipmentModel');
 const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Equipment routes are nested under /api/v1/systems/:systemSlug/equipment
 
@@ -56,21 +57,14 @@ exports.getAllEquipment = catchAsync(async (req: Request, res: Response) => {
     ...(type && { type: type as EquipmentKind })
   }).sort('name');
 
-  res.status(200).json({
-    status: 'success',
-    results: equipment.length,
-    data: { equipment }
-  });
+  sendList(res, equipment);
 });
 
 exports.getEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const item = await Equipment.findOne(itemFilter(await findSystemId(req), req.params.equipmentSlug));
   if (!item) return next(new AppError('No item found with that slug in this system', 404));
 
-  res.status(200).json({
-    status: 'success',
-    data: { item }
-  });
+  sendItem(res, item);
 });
 
 exports.createEquipment = catchAsync(async (req: Request, res: Response) => {
@@ -83,10 +77,7 @@ exports.createEquipment = catchAsync(async (req: Request, res: Response) => {
   // Re-fetch so the response is the populated EquipmentType shape
   const item = await Equipment.findById(created._id);
 
-  res.status(201).json({
-    status: 'success',
-    data: { item }
-  });
+  sendItem(res, item, 201);
 });
 
 exports.updateEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -101,10 +92,7 @@ exports.updateEquipment = catchAsync(async (req: Request, res: Response, next: N
   const item = await Equipment.findOneAndUpdate(filter, toUpdate(parsed), { new: true, runValidators: true });
   if (!item) return next(new AppError('No item found with that slug in this system', 404));
 
-  res.status(200).json({
-    status: 'success',
-    data: { item }
-  });
+  sendItem(res, item);
 });
 
 exports.deleteEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -118,8 +106,5 @@ exports.deleteEquipment = catchAsync(async (req: Request, res: Response, next: N
 
   await Equipment.deleteOne({ _id: item._id });
 
-  res.status(204).json({
-    status: 'success',
-    data: null
-  });
+  sendDeleted(res);
 });

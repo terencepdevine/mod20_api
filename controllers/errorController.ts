@@ -64,8 +64,10 @@ const sendErrorProd = (error: HandledError, res: Response) => {
     return;
   }
 
-  // Programming or other unknown error: don't leak error details
-  console.error('ERROR 💥', error);
+  // Programming or other unknown error: don't leak error details. Only its
+  // name, message and stack are logged: the whole object can carry request
+  // data (a document's fields, a duplicate key's value).
+  console.error('ERROR 💥', error.name, error.message, error.stack);
   res.status(500).json({
     status: 'error',
     message: 'Something went very wrong!'

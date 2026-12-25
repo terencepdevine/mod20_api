@@ -12,11 +12,12 @@ import {
 } from '../utils/systemListKinds';
 import { toSlug } from '../utils/slug';
 import { findListItemsInUse } from '../utils/systemListRefs';
-import { hasRichText } from '../utils/richText';
+import { parseRichText } from '../utils/richText';
 
 const SystemListItem = require('../models/systemListItemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendList } from '../utils/respond';
 
 const NAME_MAX_LENGTH = 40;
 
@@ -101,10 +102,6 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       ids.add(id);
     }
 
-    if (description !== undefined && typeof description !== 'string') {
-      throw new AppError(`${position} has an invalid description`, 400);
-    }
-
     const otherLink = SYSTEM_LIST_LINK_FIELDS.find((field) => field !== linkField && input[field] !== undefined);
     if (otherLink) throw new AppError(`The ${kind} list has no ${otherLink}`, 400);
     const link = linkField && input[linkField];
@@ -118,14 +115,14 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
     }
     if (!hasTimeKind && timeKind !== undefined) throw new AppError(`The ${kind} list has no timeKind`, 400);
 
-    // Descriptions are rich text; an empty editor ("<p></p>") means none
-    const hasDescription = hasRichText(description);
+    // Rich text; an empty editor ("<p></p>") means none
+    const cleanDescription = parseRichText(description, `${position} description`);
 
     return {
       id,
       name: trimmedName,
       slug,
-      description: hasDescription ? description!.trim() : undefined,
+      description: cleanDescription,
       isDefault: isDefault === true,
       link: link || undefined,
       ...(hasTimeKind && { timeKind: timeKind as TimeUnitKind }),
@@ -240,11 +237,7 @@ exports.getSystemList = catchAsync(
     const systemId = await findSystemId(req);
     const items = await findListItems(systemId, kind);
 
-    res.status(200).json({
-      status: 'success',
-      results: items.length,
-      data: { items }
-    });
+    sendList(res, items);
   }
 );
 
@@ -264,10 +257,6 @@ exports.saveSystemList = catchAsync(
 
     const saved = await findListItems(systemId, kind);
 
-    res.status(200).json({
-      status: 'success',
-      results: saved.length,
-      data: { items: saved }
-    });
+    sendList(res, saved);
   }
 );

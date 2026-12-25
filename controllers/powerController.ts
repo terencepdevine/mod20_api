@@ -13,6 +13,7 @@ const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
+import { sendItem, sendList, sendDeleted } from '../utils/respond';
 
 // Power routes are nested under /api/v1/systems/:systemSlug/powers
 
@@ -113,18 +114,14 @@ exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
 
   const powers = await Power.find(filter).sort({ tier: 1, name: 1 });
 
-  res.status(200).json({
-    status: 'success',
-    results: powers.length,
-    data: { powers }
-  });
+  sendList(res, powers);
 });
 
 exports.getPower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const power = await Power.findOne(powerFilter(await findSystemId(req), req.params.powerSlug));
   if (!power) return next(notFound());
 
-  res.status(200).json({ status: 'success', data: { power } });
+  sendItem(res, power);
 });
 
 exports.createPower = catchAsync(async (req: Request, res: Response) => {
@@ -138,7 +135,7 @@ exports.createPower = catchAsync(async (req: Request, res: Response) => {
   // Re-fetch so the response is the populated PowerType shape
   const power = await Power.findById(created._id);
 
-  res.status(201).json({ status: 'success', data: { power } });
+  sendItem(res, power, 201);
 });
 
 exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -156,7 +153,7 @@ exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextF
   const power = await Power.findOneAndUpdate(filter, toUpdate(changes), { new: true, runValidators: true });
   if (!power) return next(notFound());
 
-  res.status(200).json({ status: 'success', data: { power } });
+  sendItem(res, power);
 });
 
 /**
@@ -176,5 +173,5 @@ exports.deletePower = catchAsync(async (req: Request, res: Response, next: NextF
   const power = await Power.findOneAndDelete(filter);
   if (!power) return next(notFound());
 
-  res.status(204).json({ status: 'success', data: null });
+  sendDeleted(res);
 });

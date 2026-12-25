@@ -2,6 +2,8 @@ import { Types } from 'mongoose';
 import { EquipmentKind, SystemListKind, WeaponKind } from '@mod20/types';
 import { assertSystemListItem } from './systemListRefs';
 import { OrderedImage, parseOrderedImages } from './mediaInput';
+import { assertMediaInSystem } from './mediaRefs';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -406,10 +408,7 @@ export const parseEquipmentInput = async (
     throw new AppError(`A ${type} item needs its ${type} details`, 400);
   }
 
-  if (has('description')) {
-    if (typeof input.description !== 'string') throw new AppError('description must be text', 400);
-    data.description = input.description;
-  }
+  if (has('description')) data.description = parseRichText(input.description, 'description') ?? '';
 
   if (input.cost === null) {
     unset.push('cost');
@@ -433,6 +432,7 @@ export const parseEquipmentInput = async (
   }
 
   if (has('images')) data.images = parseOrderedImages(input.images);
+  await assertMediaInSystem(system.id, data);
 
   await refs.run(system.id, stored?.id);
 

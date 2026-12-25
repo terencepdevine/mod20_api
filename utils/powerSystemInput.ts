@@ -21,6 +21,7 @@ import { findItemsInUse, ItemReference } from './systemListRefs';
 import { assertCastingRulesHold } from './castingInput';
 import { assertPowersFitPowerSystem } from './powerInput';
 import { findPowerGrantUsers, powerGrantReferences } from './powerGrantRefs';
+import { parseRichText } from './richText';
 
 const AppError = require('./appError');
 
@@ -265,10 +266,8 @@ const assertRemovedUnused = async (
 
 const parseCategories = (raw: unknown, stored: StoredPowerCategory[]): StoredPowerCategory[] =>
   parseListEntries(raw, stored, MAX_CATEGORIES, 'categories', 'Category').map(({ _id, name, input, position }) => {
-    if (input.description !== undefined && input.description !== null && typeof input.description !== 'string') {
-      throw new AppError(`${position}: description must be text`, 400);
-    }
-    const description = typeof input.description === 'string' ? input.description.trim() : '';
+    // Rich text; null clears it
+    const description = input.description === null ? undefined : parseRichText(input.description, `${position}: description`);
     return { _id, name, ...(description && { description }) };
   });
 
@@ -422,10 +421,7 @@ export const parsePowerSystemInput = async (
     throw new AppError('A power system must have a name', 400);
   }
 
-  if (has('description')) {
-    if (typeof input.description !== 'string') throw new AppError('description must be text', 400);
-    changes.description = input.description;
-  }
+  if (has('description')) changes.description = parseRichText(input.description, 'description') ?? '';
 
   if (has('labels')) changes.labels = parseLabels(input.labels);
   else if (!stored) changes.labels = DEFAULT_LABELS;

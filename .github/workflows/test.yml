@@ -1,0 +1,62 @@
+name: API tests
+
+on:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The API resolves @mod20/types from ../mod20_types, so both repositories
+      # are checked out side by side
+      - uses: actions/checkout@v4
+        with:
+          path: mod20_api
+
+      # An API change often needs a types change that isn't on main yet: use
+      # the mod20_types branch with the same name when there is one. The
+      # repository is public, so no token is needed.
+      - name: Choose the mod20_types branch
+        id: types
+        env:
+          TYPES_REPO: https://github.com/${{ github.repository_owner }}/mod20_types.git
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if git ls-remote --exit-code --heads "$TYPES_REPO" "$HEAD_REF" > /dev/null; then
+            echo "ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/mod20_types
+          ref: ${{ steps.types.outputs.ref }}
+          path: mod20_types
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: mod20_api/package-lock.json
+
+      # mongodb-memory-server downloads a MongoDB binary on first use
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('mod20_api/package-lock.json') }}
+
+      - name: Install
+        working-directory: mod20_api
+        run: npm ci
+
+      - name: Type check
+        working-directory: mod20_api
+        run: npm run typecheck
+
+      # Builds first (the repair scripts' tests load dist/), then runs Jest
+      # against an in-memory MongoDB replica set: no config.env, no real database
+      - name: Test
+        working-directory: mod20_api
+        run: npm test

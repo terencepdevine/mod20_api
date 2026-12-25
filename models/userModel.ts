@@ -25,7 +25,7 @@ const userSchema = new Schema<UserType>({
   photo: String,
   role: {
     type: String,
-    enum: ['user', 'guide', 'lead-guide', 'admin'],
+    enum: ['user', 'admin'],
     default: 'user'
   },
   password: {
@@ -45,8 +45,9 @@ const userSchema = new Schema<UserType>({
     }
   },
   passwordChangedAt: Date,
-  passwordResetToken: String,
-  passwordResetExpires: Date,
+  // Never sent in responses: only the reset flow reads them
+  passwordResetToken: { type: String, select: false },
+  passwordResetExpires: { type: Date, select: false },
   active: {
     type: Boolean,
     default: true,
@@ -101,8 +102,6 @@ userSchema.methods.createPasswordResetToken = function(this: any): string {
     .createHash('sha256')
     .update(resetToken)
     .digest('hex');
-
-  console.log({ resetToken }, this.passwordResetToken);
 
   this.passwordResetExpires = new Date(Date.now() + 10 * 60 * 1000);
 
