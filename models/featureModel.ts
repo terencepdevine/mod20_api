@@ -13,13 +13,13 @@ import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
 import { MAX_FEAT_GRANTS } from '../utils/featGrants';
 import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchema';
 import { MAX_POWER_GRANTS, StoredPowerGrant } from '../utils/powerGrants';
+import { MAX_FEATURE_CHOICES } from '../utils/featureInput';
 import {
-  CHOICE_NAME_MAX_LENGTH,
-  MAX_CHOICE_OPTIONS,
-  MAX_FEATURE_CHOICES,
-  PREREQUISITE_MAX_LENGTH,
-  RECHARGES
-} from '../utils/featureInput';
+  featureChoicePopulates,
+  featureChoiceSchema,
+  featureUsesPopulates,
+  featureUsesSchema
+} from './schemas/featureChoiceSchema';
 
 const FEATURE_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole', 'Race', 'Feat', 'Background'];
 // Owners whose features are gained at a level
@@ -60,7 +60,16 @@ export interface FeatureDocument
     _id: Types.ObjectId;
     name: string;
     count: ScalingAmount<Types.ObjectId>;
-    options: Array<{ _id: Types.ObjectId; name: string; description?: string; minLevel?: number; prerequisite?: string }>;
+    options: Array<{
+      _id: Types.ObjectId;
+      name: string;
+      description?: string;
+      minLevel?: number;
+      prerequisite?: string;
+      proficiencies: ProficiencyGrant<Types.ObjectId>[];
+      featGrants: Array<Record<string, unknown>>;
+      powerGrants: StoredPowerGrant[];
+    }>;
   }>;
   weaponMastery?: {
     count: ScalingAmount<Types.ObjectId>;
@@ -75,45 +84,6 @@ export interface FeatureDocument
   }>;
   powerGrants: StoredPowerGrant[];
 }
-
-// Choices a feature offers (FeatureChoice in @mod20/types). Choices and
-// options keep their _id, sent as `id`, so a character can record its pick.
-// parseFeatureInput checks names, counts and levels.
-const virtualIds = { toJSON: { virtuals: true }, toObject: { virtuals: true } };
-const featureChoiceOptionSchema = new Schema(
-  {
-    name: { type: String, required: true, trim: true, maxlength: CHOICE_NAME_MAX_LENGTH },
-    description: { type: String, trim: true },
-    minLevel: { type: Number, min: 1 },
-    prerequisite: { type: String, trim: true, maxlength: PREREQUISITE_MAX_LENGTH }
-  },
-  virtualIds
-);
-const featureChoiceSchema = new Schema(
-  {
-    name: { type: String, required: true, trim: true, maxlength: CHOICE_NAME_MAX_LENGTH },
-    count: { type: scalingAmountSchema, required: true },
-    options: {
-      type: [featureChoiceOptionSchema],
-      validate: {
-        validator: (options: unknown[]) => options.length >= 1 && options.length <= MAX_CHOICE_OPTIONS,
-        message: `A choice needs 1 to ${MAX_CHOICE_OPTIONS} options`
-      }
-    }
-  },
-  virtualIds
-);
-
-// How often a feature can be used (FeatureUses in @mod20/types), checked by
-// parseFeatureInput: amounts from the owner's system and columns
-const featureUsesSchema = new Schema(
-  {
-    amount: { type: scalingAmountSchema, required: true },
-    recharge: { type: String, required: true, enum: RECHARGES },
-    shortRestRegain: scalingAmountSchema
-  },
-  { _id: false }
-);
 
 // Weapon Mastery a feature grants (FeatureWeaponMastery), checked by
 // parseFeatureWeaponMastery: a count, weapon categories, and optionally a kind
@@ -233,14 +203,17 @@ addProficiencyGrants(featureSchema, 'proficiencies');
 // Populated shape must match FeatureType in @mod20/types
 featureSchema.pre(/^find/, function (this: any, next: () => void) {
   if (this.options.skipPopulation) return next();
-  this.populate({
-    path: 'uses.amount.ability uses.shortRestRegain.ability choices.count.ability weaponMastery.count.ability',
-    select: 'name abbr description'
-  })
+  this.populate({ path: 'weaponMastery.count.ability', select: 'name abbr description' })
     // Skills or list items, by each grant's category, and tool groups
     .populate({ path: 'proficiencies.options proficiencies.group weaponMastery.categories', select: 'name description' });
-  for (const options of featGrantPopulates('featGrants')) this.populate(options);
-  for (const options of powerGrantPopulates('powerGrants')) this.populate(options);
+  for (const options of [
+    ...featureUsesPopulates('uses'),
+    ...featureChoicePopulates('choices'),
+    ...featGrantPopulates('featGrants'),
+    ...powerGrantPopulates('powerGrants')
+  ]) {
+    this.populate(options);
+  }
   next();
 });
 

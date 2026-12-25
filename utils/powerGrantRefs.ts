@@ -5,11 +5,13 @@ const AppError = require('./appError');
 
 /**
  * Everywhere power grants are stored: features (of roles, subroles, feats and
- * backgrounds), race traits and race lineage levels. prefix is the query
- * path to the grants.
+ * backgrounds) and their choice options, race traits and their choice
+ * options, and race lineage levels. prefix is the query path to the grants.
  */
 export const POWER_GRANT_PLACES = [
   { modelName: 'Feature', prefix: 'powerGrants', usedBy: 'features (power grants)' },
+  { modelName: 'Feature', prefix: 'choices.options.powerGrants', usedBy: 'feature options (power grants)' },
+  { modelName: 'Race', prefix: 'traits.choices.options.powerGrants', usedBy: 'race trait options (power grants)' },
   {
     modelName: 'Race',
     prefix: 'traits.powerGrants',

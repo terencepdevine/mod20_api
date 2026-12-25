@@ -15,6 +15,7 @@ import { assertSystemListItems } from './systemListRefs';
 import { parseFeatGrants } from './featGrants';
 import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
 import { isHexId } from './objectId';
+import { atField } from './fieldErrors';
 
 const AppError = require('./appError');
 
@@ -34,7 +35,16 @@ export interface FeatureChoiceSaveData {
   _id?: string;
   name: string;
   count: ScalingAmountInput;
-  options: Array<{ _id?: string; name: string; description?: string; minLevel?: number; prerequisite?: string }>;
+  options: Array<{
+    _id?: string;
+    name: string;
+    description?: string;
+    minLevel?: number;
+    prerequisite?: string;
+    proficiencies: ProficiencyGrantInput[];
+    featGrants: FeatGrantInput[];
+    powerGrants: StoredPowerGrant[];
+  }>;
 }
 
 /**
@@ -154,69 +164,60 @@ const assertDistinct = (names: string[], message: (name: string) => string) => {
   }
 };
 
+// The fields an option may have; any other is refused
+const CHOICE_OPTION_FIELDS = ['id', 'name', 'description', 'minLevel', 'prerequisite', 'proficiencies', 'featGrants', 'powerGrants'];
+
+/** What a choice's options are checked against: the owner's system, levels and columns */
+export type ChoiceContext = Pick<FeatureOwnerContext, 'systemId' | 'maxLevel' | 'columnIds'>;
+
 /**
- * Validates a feature's choices (FeatureChoiceInput): at most
- * MAX_FEATURE_CHOICES, each with a name unique in the feature, a count (a
+ * Validates choices (FeatureChoiceInput) of a feature or a race trait: at
+ * most MAX_FEATURE_CHOICES, each with a name unique in its owner, a count (a
  * ScalingAmount; a fixed count is no more than the options) and 1 to
  * MAX_CHOICE_OPTIONS options. Options have names unique in their choice, an
- * optional rich text description and plain text prerequisite, and an
- * optional minLevel from 1 to maxLevel. That minLevel is at least the
- * feature's level is checked by the controller, which knows the stored level.
+ * optional rich text description and plain text prerequisite, an optional
+ * minLevel from 1 to maxLevel, and what picking them grants: proficiencies,
+ * feats and powers, with the same rules as on the owner itself. Any other
+ * field is refused. That minLevel is at least the owner's level is checked
+ * by the caller, which knows it. Problems are at their paths
+ * ("0.options.2.proficiencies").
  */
-const parseFeatureChoices = async (raw: unknown, context: FeatureOwnerContext): Promise<FeatureChoiceSaveData[]> => {
+export const parseFeatureChoices = async (raw: unknown, context: ChoiceContext): Promise<FeatureChoiceSaveData[]> => {
   if (!Array.isArray(raw)) throw new AppError('choices must be a list', 400);
   if (raw.length > MAX_FEATURE_CHOICES) {
-    throw new AppError(`A feature can offer at most ${MAX_FEATURE_CHOICES} choices`, 400);
+    throw new AppError(`At most ${MAX_FEATURE_CHOICES} choices`, 400);
   }
 
   const choices: FeatureChoiceSaveData[] = [];
   for (const [choiceIndex, entry] of raw.entries()) {
-    const { id, name, count, options } = (entry ?? {}) as Record<string, unknown>;
-    const choiceName = requireName(name, `Choice ${choiceIndex + 1}`);
-    const label = `Choice "${choiceName}"`;
+    choices.push(
+      await atField(choiceIndex, async (): Promise<FeatureChoiceSaveData> => {
+        const { id, name, count, options } = (entry ?? {}) as Record<string, unknown>;
+        const choiceName = atField('name', () => requireName(name, `Choice ${choiceIndex + 1}`));
+        const label = `Choice "${choiceName}"`;
 
-    if (!Array.isArray(options) || options.length < 1 || options.length > MAX_CHOICE_OPTIONS) {
-      throw new AppError(`${label} needs 1 to ${MAX_CHOICE_OPTIONS} options`, 400);
-    }
-    const parsedOptions = options.map((option: unknown, optionIndex: number) => {
-      const fields = (option ?? {}) as Record<string, unknown>;
-      const optionName = requireName(fields.name, `${label}, option ${optionIndex + 1}`);
-      const optionLabel = `${label}, option "${optionName}"`;
+        if (!Array.isArray(options) || options.length < 1 || options.length > MAX_CHOICE_OPTIONS) {
+          throw new AppError(`${label} needs 1 to ${MAX_CHOICE_OPTIONS} options`, 400, 'options');
+        }
+        const parsedOptions: FeatureChoiceSaveData['options'] = [];
+        for (const [optionIndex, option] of options.entries()) {
+          parsedOptions.push(
+            await atField(`options.${optionIndex}`, () => parseChoiceOption(option, `${label}, option ${optionIndex + 1}`, context))
+          );
+        }
+        assertDistinct(
+          parsedOptions.map((option) => option.name),
+          (optionName) => `${label} has two options named "${optionName}"`
+        );
 
-      const { minLevel, prerequisite } = fields;
-      // Rich text; null clears it
-      const description = fields.description === null ? undefined : parseRichText(fields.description, `${optionLabel}: description`);
-      if (description && description.length > OPTION_DESCRIPTION_MAX_LENGTH) {
-        throw new AppError(`${optionLabel}: description is too long`, 400);
-      }
-      if (prerequisite !== undefined && prerequisite !== null && typeof prerequisite !== 'string') {
-        throw new AppError(`${optionLabel}: prerequisite must be text`, 400);
-      }
-      const prerequisiteText = typeof prerequisite === 'string' ? prerequisite.trim() : '';
-      if (prerequisiteText.length > PREREQUISITE_MAX_LENGTH) {
-        throw new AppError(`${optionLabel}: prerequisite must have ${PREREQUISITE_MAX_LENGTH} characters or fewer`, 400);
-      }
-      const hasMinLevel = minLevel !== undefined && minLevel !== null;
+        const parsedCount = await atField('count', () => parseScalingAmount(count, { ...context, label: `${label}: count` }));
+        if (parsedCount.type === 'fixed' && parsedCount.value > parsedOptions.length) {
+          throw new AppError(`${label}: can't choose ${parsedCount.value} of ${parsedOptions.length} options`, 400, 'count');
+        }
 
-      return {
-        ...keepId(fields.id, optionLabel),
-        name: optionName,
-        ...(description && { description }),
-        ...(hasMinLevel && { minLevel: parseLevel(minLevel, context.maxLevel, `${optionLabel}: minLevel`) }),
-        ...(prerequisiteText && { prerequisite: prerequisiteText })
-      };
-    });
-    assertDistinct(
-      parsedOptions.map((option) => option.name),
-      (optionName) => `${label} has two options named "${optionName}"`
+        return { ...keepId(id, label), name: choiceName, count: parsedCount, options: parsedOptions };
+      })
     );
-
-    const parsedCount = await parseScalingAmount(count, { ...context, label: `${label}: count` });
-    if (parsedCount.type === 'fixed' && parsedCount.value > parsedOptions.length) {
-      throw new AppError(`${label}: can't choose ${parsedCount.value} of ${parsedOptions.length} options`, 400);
-    }
-
-    choices.push({ ...keepId(id, label), name: choiceName, count: parsedCount, options: parsedOptions });
   }
   assertDistinct(
     choices.map((choice) => choice.name),
@@ -224,6 +225,57 @@ const parseFeatureChoices = async (raw: unknown, context: FeatureOwnerContext): 
   );
 
   return choices;
+};
+
+// One option of a choice: its text, level and prerequisite, and its grants
+const parseChoiceOption = async (option: unknown, position: string, context: ChoiceContext) => {
+  if (typeof option !== 'object' || option === null || Array.isArray(option)) {
+    throw new AppError(`${position} must be an object`, 400);
+  }
+  const fields = option as Record<string, unknown>;
+  const unknown = Object.keys(fields).filter((field) => !CHOICE_OPTION_FIELDS.includes(field));
+  if (unknown.length) {
+    throw new AppError(`${position}: unknown field${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}`, 400, unknown[0]);
+  }
+  const optionName = atField('name', () => requireName(fields.name, position));
+  const optionLabel = position.replace(/option \d+$/, `option "${optionName}"`);
+
+  const { minLevel, prerequisite } = fields;
+  // Rich text; null clears it
+  const description = atField('description', () => {
+    const text = fields.description === null ? undefined : parseRichText(fields.description, `${optionLabel}: description`);
+    if (text && text.length > OPTION_DESCRIPTION_MAX_LENGTH) throw new AppError(`${optionLabel}: description is too long`, 400);
+    return text;
+  });
+  const prerequisiteText = atField('prerequisite', () => {
+    if (prerequisite !== undefined && prerequisite !== null && typeof prerequisite !== 'string') {
+      throw new AppError(`${optionLabel}: prerequisite must be text`, 400);
+    }
+    const text = typeof prerequisite === 'string' ? prerequisite.trim() : '';
+    if (text.length > PREREQUISITE_MAX_LENGTH) {
+      throw new AppError(`${optionLabel}: prerequisite must have ${PREREQUISITE_MAX_LENGTH} characters or fewer`, 400);
+    }
+    return text;
+  });
+  const hasMinLevel = minLevel !== undefined && minLevel !== null;
+
+  // What picking it grants, as on the owner itself
+  const proficiencies = await atField('proficiencies', () => parseProficiencyGrants(fields.proficiencies, context.systemId, optionLabel));
+  const featGrants = await atField('featGrants', () => parseFeatGrants(fields.featGrants, context.systemId, optionLabel, context.columnIds));
+  const powerGrants = await atField('powerGrants', () =>
+    parsePowerGrants(fields.powerGrants, { systemId: context.systemId, columnIds: context.columnIds, label: optionLabel, maxLevel: context.maxLevel })
+  );
+
+  return {
+    ...keepId(fields.id, optionLabel),
+    name: optionName,
+    ...(description && { description }),
+    ...(hasMinLevel && { minLevel: atField('minLevel', () => parseLevel(minLevel, context.maxLevel, `${optionLabel}: minLevel`)) }),
+    ...(prerequisiteText && { prerequisite: prerequisiteText }),
+    proficiencies,
+    featGrants,
+    powerGrants
+  };
 };
 
 /**
@@ -314,7 +366,7 @@ export const parseFeatureInput = async (
     changes.$set.improves = input.improves;
   }
 
-  if (input.choices !== undefined) changes.$set.choices = await parseFeatureChoices(input.choices, context);
+  if (input.choices !== undefined) changes.$set.choices = await atField('choices', () => parseFeatureChoices(input.choices, context));
 
   if (input.weaponMastery === null) changes.$unset.weaponMastery = '';
   else if (input.weaponMastery !== undefined) {

@@ -16,6 +16,9 @@ export interface ParsePowerGrantsOptions {
   columnIds: string[];
   label: string; // Prefixes messages: 'Feature "Domain Spells"', "Trait 2"
   maxLevel: number; // The system's: minLevel is at most this
+  // A race lineage's casting abilities: when set, a grant's casting ability
+  // is "choice" (one of them, the player picks) or one of them
+  castingAbilities?: string[];
 }
 
 /**
@@ -51,7 +54,7 @@ const idList = (value: unknown, label: string): string[] => {
   return value;
 };
 
-const parseCasting = async (raw: unknown, { systemId, columnIds }: ParsePowerGrantsOptions, label: string) => {
+const parseCasting = async (raw: unknown, { systemId, columnIds, castingAbilities = [] }: ParsePowerGrantsOptions, label: string) => {
   const input = asObject(raw, `${label}: casting`);
   const withoutResource = input.withoutResource ?? false;
   if (typeof withoutResource !== 'boolean') throw new AppError(`${label}: casting.withoutResource must be true or false`, 400);
@@ -64,6 +67,9 @@ const parseCasting = async (raw: unknown, { systemId, columnIds }: ParsePowerGra
       const Ability = require('../models/abilityModel');
       if (!isHexId(input.ability) || !(await Ability.exists({ _id: input.ability, system: systemId }))) {
         throw new AppError(`${label}: casting.ability must be one of this system's abilities, or "choice"`, 400);
+      }
+      if (castingAbilities.length && !castingAbilities.includes(input.ability)) {
+        throw new AppError(`${label}: casting.ability must be "choice" or one of the lineage's casting abilities`, 400);
       }
       casting.ability = input.ability;
     }

@@ -2,17 +2,15 @@ import { Types } from 'mongoose';
 import {
   RaceSenseInput,
   RaceSenseLink,
-  RaceTraitInput,
   RaceLoreSectionInput,
-  SystemListKind,
-  TraitRecharge
+  SystemListKind
 } from '@mod20/types';
 import { assertSystemListItem, assertSystemListItems, findSystemListItemId } from './systemListRefs';
 import { parseCharacterSheets, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { parseFeatGrants } from './featGrants';
-import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
+import { parsePowerGrants } from './powerGrants';
 import { parseRichText } from './richText';
 import { findMovementProblem } from './raceMovement';
 import { isHexId } from './objectId';
@@ -21,14 +19,13 @@ const Race = require('../models/raceModel');
 const System = require('../models/systemModel');
 const SystemListItem = require('../models/systemListItemModel');
 const Trait = require('../models/traitModel');
-import { FieldError, FieldErrors } from './fieldErrors';
+import { atField, FieldError, FieldErrors } from './fieldErrors';
+import { parseFeatureChoices, parseFeatureUses } from './featureInput';
 
 const AppError = require('./appError');
 
 // New races are Humanoid unless the request says otherwise
 const DEFAULT_CREATURE_TYPE_SLUG = 'humanoid';
-
-const TRAIT_RECHARGES: readonly TraitRecharge[] = ['shortRest', 'longRest'];
 
 /**
  * The highest character level in a system. The system exists (findSystemId
@@ -65,16 +62,42 @@ const keepId = (id: unknown, label: string): { _id?: string } => {
   return { _id: id };
 };
 
+// The fields a lineage option may have; any other is refused
+const LINEAGE_OPTION_FIELDS = ['id', 'name', 'description', 'levels', 'resistances', 'senses', 'movement', 'proficiencies'];
+
+/**
+ * A lineage option's resistances: distinct damage types of the system's
+ * list, each with an optional short note
+ */
+const parseOptionResistances = async (raw: unknown, systemId: Types.ObjectId) => {
+  if (!Array.isArray(raw)) throw new AppError('resistances must be a list', 400);
+  const entries = raw.map((entry: unknown, index: number) => {
+    const { damageType, note } = (entry ?? {}) as Record<string, unknown>;
+    return { damageType: damageType as string, note: atField(`${index}.note`, () => parseNote(note, `Resistance ${index + 1}`)) };
+  });
+  const ids = entries.map((entry) => entry.damageType);
+  if (new Set(ids).size !== ids.length) throw new AppError('A damage type can only be resisted once', 400);
+  await assertSystemListItems(systemId, 'damage-types', ids, 'Resistances');
+  return entries.map(({ damageType, note }) => ({ damageType, ...(note && { note }) }));
+};
+
 /**
  * Validates lineage choices (RaceLineageInput) and returns them ready to store.
- * A race has at most 5 lineages with distinct names. Each lineage has 2 to 12
- * options with distinct names; each option's levels are distinct whole levels
- * from 1 to the system's max level, sorted, each with text.
+ * A race has at most 5 lineages with distinct names. A lineage can list the
+ * abilities its spellcasting ability is picked from (castingAbilities:
+ * distinct abilities of the system), and has 2 to 12 options with distinct
+ * names. Each option's levels are distinct whole levels from 1 to the
+ * system's max level, sorted, each with text; its resistances, senses,
+ * movement and proficiencies follow the race's own rules. A level's power
+ * grant with a casting ability uses "choice" or one of the lineage's
+ * casting abilities, when it lists them. Unknown option fields are refused.
+ * Problems are at their paths ("0.options.2.senses").
  */
 const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
   if (!Array.isArray(raw)) throw new AppError('lineages must be a list', 400);
   if (raw.length > MAX_LINEAGES) throw new AppError(`A race can have at most ${MAX_LINEAGES} lineages`, 400);
   const maxLevel = await findMaxLevel(systemId);
+  const Ability = require('../models/abilityModel');
 
   const distinct = (names: string[], message: string) => {
     if (new Set(names.map((name) => name.toLowerCase())).size !== names.length) {
@@ -82,67 +105,110 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
     }
   };
 
-  const lineages = await Promise.all(raw.map(async (entry: unknown, lineageIndex: number) => {
-    const { id, name, description, options } = (entry ?? {}) as Record<string, unknown>;
-    const lineageLabel = `Lineage ${lineageIndex + 1}`;
-    const lineageName = requireText(name, 80, `${lineageLabel} needs a name`);
+  const lineages = [];
+  for (const [lineageIndex, entry] of raw.entries()) {
+    lineages.push(
+      await atField(lineageIndex, async () => {
+        const { id, name, description, options, castingAbilities } = (entry ?? {}) as Record<string, unknown>;
+        const lineageLabel = `Lineage ${lineageIndex + 1}`;
+        const lineageName = atField('name', () => requireText(name, 80, `${lineageLabel} needs a name`));
 
-    if (!Array.isArray(options) || options.length < 2 || options.length > MAX_LINEAGE_OPTIONS) {
-      throw new AppError(`"${lineageName}" needs 2 to ${MAX_LINEAGE_OPTIONS} options to choose from`, 400);
-    }
-    const parsedOptions = await Promise.all(options.map(async (option: unknown, optionIndex: number) => {
-      const fields = (option ?? {}) as Record<string, unknown>;
-      const optionLabel = `"${lineageName}" option ${optionIndex + 1}`;
-      const optionName = requireText(fields.name, 80, `${optionLabel} needs a name`);
-      if (!Array.isArray(fields.levels)) throw new AppError(`${optionLabel}: levels must be a list`, 400);
+        // The abilities the player picks the lineage's spellcasting ability from
+        const abilityIds: string[] = await atField('castingAbilities', async () => {
+          if (castingAbilities === undefined || castingAbilities === null) return [];
+          const found: Array<{ _id: Types.ObjectId }> =
+            Array.isArray(castingAbilities) && castingAbilities.every(isHexId) && new Set(castingAbilities).size === castingAbilities.length
+              ? await Ability.find({ _id: { $in: castingAbilities }, system: systemId }, '_id').sort({ order: 1 }).lean()
+              : [];
+          if (!Array.isArray(castingAbilities) || found.length !== castingAbilities.length) {
+            throw new AppError(`"${lineageName}": castingAbilities must be distinct abilities of this system`, 400);
+          }
+          // In the system's order
+          return found.map((ability) => ability._id.toString());
+        });
 
-      // Each level's text, and the powers it grants (no class table columns to count)
-      const levels = (
-        await Promise.all(
-          fields.levels.map(async (entry: unknown) => {
-            const { level, text, powerGrants } = (entry ?? {}) as Record<string, unknown>;
-            if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
-              throw new AppError(`"${optionName}": each level must be a whole number from 1 to ${maxLevel}`, 400);
-            }
-            return {
-              level: level as number,
-              text: requireText(text, 1000, `"${optionName}" level ${level} needs text`),
-              powerGrants: await parsePowerGrants(powerGrants, {
-                systemId,
-                columnIds: [],
-                label: `"${optionName}" level ${level}`,
-                maxLevel
-              })
-            };
-          })
-        )
-      ).sort((a, b) => a.level - b.level);
-      if (new Set(levels.map((entry) => entry.level)).size !== levels.length) {
-        throw new AppError(`"${optionName}": each level can appear only once`, 400);
-      }
+        if (!Array.isArray(options) || options.length < 2 || options.length > MAX_LINEAGE_OPTIONS) {
+          throw new AppError(`"${lineageName}" needs 2 to ${MAX_LINEAGE_OPTIONS} options to choose from`, 400, 'options');
+        }
+        const parsedOptions = [];
+        for (const [optionIndex, option] of options.entries()) {
+          parsedOptions.push(
+            await atField(`options.${optionIndex}`, async () => {
+              const fields = (option ?? {}) as Record<string, unknown>;
+              const optionLabel = `"${lineageName}" option ${optionIndex + 1}`;
+              const unknown = Object.keys(fields).filter((field) => !LINEAGE_OPTION_FIELDS.includes(field));
+              if (unknown.length) {
+                throw new AppError(`${optionLabel}: unknown field${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}`, 400, unknown[0]);
+              }
+              const optionName = atField('name', () => requireText(fields.name, 80, `${optionLabel} needs a name`));
+              if (!Array.isArray(fields.levels)) throw new AppError(`${optionLabel}: levels must be a list`, 400, 'levels');
 
-      const optionDescription = optionalText(fields.description, 500, `"${optionName}" description`);
-      return {
-        ...keepId(fields.id, optionLabel),
-        name: optionName,
-        ...(optionDescription && { description: optionDescription }),
-        levels
-      };
-    }));
-    distinct(parsedOptions.map((option) => option.name), `"${lineageName}" has two options with the same name`);
+              // Each level's text, and the powers it grants (no class table columns to count)
+              const levels = [];
+              for (const [levelIndex, levelEntry] of fields.levels.entries()) {
+                levels.push(
+                  await atField(`levels.${levelIndex}`, async () => {
+                    const { level, text, powerGrants } = (levelEntry ?? {}) as Record<string, unknown>;
+                    if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+                      throw new AppError(`"${optionName}": each level must be a whole number from 1 to ${maxLevel}`, 400, 'level');
+                    }
+                    return {
+                      level: level as number,
+                      text: atField('text', () => requireText(text, 1000, `"${optionName}" level ${level} needs text`)),
+                      powerGrants: await atField('powerGrants', () =>
+                        parsePowerGrants(powerGrants, {
+                          systemId,
+                          columnIds: [],
+                          label: `"${optionName}" level ${level}`,
+                          maxLevel,
+                          castingAbilities: abilityIds
+                        })
+                      )
+                    };
+                  })
+                );
+              }
+              levels.sort((a, b) => a.level - b.level);
+              if (new Set(levels.map((levelEntry) => levelEntry.level)).size !== levels.length) {
+                throw new AppError(`"${optionName}": each level can appear only once`, 400, 'levels');
+              }
 
-    // Rich text; null or an empty editor means no description
-    const lineageDescription = description === null ? undefined : parseRichText(description, `"${lineageName}" description`);
-    if (lineageDescription && lineageDescription.length > 20000) {
-      throw new AppError(`"${lineageName}" description must have 20000 characters or fewer`, 400);
-    }
-    return {
-      ...keepId(id, lineageLabel),
-      name: lineageName,
-      ...(lineageDescription && { description: lineageDescription }),
-      options: parsedOptions
-    };
-  }));
+              const optionDescription = atField('description', () =>
+                optionalText(fields.description, 500, `"${optionName}" description`)
+              );
+              // The option's mechanics; its senses and movement replace the race's own of the same type
+              const none = (value: unknown) => value === undefined || value === null;
+              return {
+                ...keepId(fields.id, optionLabel),
+                name: optionName,
+                ...(optionDescription && { description: optionDescription }),
+                levels,
+                resistances: none(fields.resistances) ? [] : await atField('resistances', () => parseOptionResistances(fields.resistances, systemId)),
+                senses: none(fields.senses) ? [] : await atField('senses', () => parseRaceSenses(fields.senses, systemId)),
+                movement: none(fields.movement) ? [] : await atField('movement', () => parseRaceMovement(fields.movement, systemId)),
+                proficiencies: await atField('proficiencies', () => parseProficiencyGrants(fields.proficiencies, systemId, optionLabel))
+              };
+            })
+          );
+        }
+        distinct(parsedOptions.map((option) => option.name), `"${lineageName}" has two options with the same name`);
+
+        // Rich text; null or an empty editor means no description
+        const lineageDescription = atField('description', () => {
+          const text = description === null ? undefined : parseRichText(description, `"${lineageName}" description`);
+          if (text && text.length > 20000) throw new AppError(`"${lineageName}" description must have 20000 characters or fewer`, 400);
+          return text;
+        });
+        return {
+          ...keepId(id, lineageLabel),
+          name: lineageName,
+          ...(lineageDescription && { description: lineageDescription }),
+          castingAbilities: abilityIds,
+          options: parsedOptions
+        };
+      })
+    );
+  }
   distinct(lineages.map((lineage) => lineage.name), 'Two lineages have the same name');
 
   return lineages;
@@ -150,72 +216,68 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
 
 /**
  * Validates RaceTraitInput links and returns them ready to store: each trait
- * belongs to the race's system and appears once, level is a whole number from
- * 1 to the system's max level, and uses is a valid amount and recharge.
+ * belongs to the race's system and appears once, and level is a whole number
+ * from 1 to the system's max level. uses are a feature's uses and choices a
+ * feature's choices (parseFeatureUses, parseFeatureChoices), with no class
+ * table columns to count; a choice option's minLevel is at least the trait's
+ * level. Proficiency, feat and power grants follow a feature's rules.
+ * Problems are at their paths ("2.uses.amount").
  */
-const parseRaceTraits = async (
-  raw: unknown,
-  systemId: Types.ObjectId
-): Promise<Array<Omit<RaceTraitInput, 'powerGrants'> & { powerGrants: StoredPowerGrant[] }>> => {
+const parseRaceTraits = async (raw: unknown, systemId: Types.ObjectId) => {
   if (!Array.isArray(raw)) throw new AppError('traits must be a list', 400);
 
   const maxLevel = await findMaxLevel(systemId);
+  // A race has no class table: no amount counts a column
+  const context = { systemId, maxLevel, columnIds: [] as string[] };
 
-  const links = raw.map((link: unknown, index: number) => {
-    const { trait, level, uses } = (link ?? {}) as Partial<RaceTraitInput>;
-    const position = `Trait ${index + 1}`;
+  const links = [];
+  for (const [index, link] of raw.entries()) {
+    links.push(
+      await atField(index, async () => {
+        const { trait, level, uses, proficiencies, featGrants, powerGrants, choices } = (link ?? {}) as Record<string, unknown>;
+        const position = `Trait ${index + 1}`;
 
-    if (typeof trait !== 'string' || !isHexId(trait)) {
-      throw new AppError(`${position} needs a trait`, 400);
-    }
-    if (level !== undefined && level !== null) {
-      if (!Number.isInteger(level) || level < 1 || level > maxLevel) {
-        throw new AppError(`${position}: level must be a whole number from 1 to ${maxLevel}`, 400);
-      }
-    }
-    if (uses !== undefined && uses !== null) {
-      const amountValid =
-        uses.amount === 'proficiencyBonus' || (Number.isInteger(uses.amount) && uses.amount >= 1);
-      if (!amountValid || !TRAIT_RECHARGES.includes(uses.recharge)) {
-        throw new AppError(
-          `${position}: uses need an amount (a whole number of at least 1, or 'proficiencyBonus') and a recharge ('shortRest' or 'longRest')`,
-          400
+        if (typeof trait !== 'string' || !isHexId(trait)) throw new AppError(`${position} needs a trait`, 400, 'trait');
+        const hasLevel = level !== undefined && level !== null;
+        if (hasLevel && (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel)) {
+          throw new AppError(`${position}: level must be a whole number from 1 to ${maxLevel}`, 400, 'level');
+        }
+
+        const parsedChoices =
+          choices === undefined || choices === null ? [] : await atField('choices', () => parseFeatureChoices(choices, context));
+        // Options can't be picked before the trait is gained
+        parsedChoices.forEach((choice, choiceIndex) =>
+          choice.options.forEach((option, optionIndex) => {
+            if (hasLevel && option.minLevel !== undefined && option.minLevel < (level as number)) {
+              throw new AppError(
+                `${position}: option "${option.name}" of "${choice.name}" has a minimum level (${option.minLevel}) below the trait's (${level})`,
+                400,
+                `choices.${choiceIndex}.options.${optionIndex}.minLevel`
+              );
+            }
+          })
         );
-      }
-    }
 
-    return {
-      trait,
-      ...(level !== undefined && level !== null && { level }),
-      ...(uses && { uses: { amount: uses.amount, recharge: uses.recharge } }),
-      proficiencies: (link as Partial<RaceTraitInput>)?.proficiencies,
-      featGrants: (link as Partial<RaceTraitInput>)?.featGrants
-    };
-  });
-
-  // Proficiency grants (options from this system, for each grant's category)
-  // and feat grants (no class table columns to count)
-  const parsed: Array<(typeof links)[number] & { powerGrants: StoredPowerGrant[] }> = [];
-  for (const [index, link] of links.entries()) {
-    link.proficiencies = await parseProficiencyGrants(link.proficiencies, systemId, `Trait ${index + 1}`);
-    link.featGrants = await parseFeatGrants(link.featGrants, systemId, `Trait ${index + 1}`);
-    // Powers the trait grants on this race (no class table columns to count)
-    const powerGrants = await parsePowerGrants((raw[index] as Partial<RaceTraitInput> | null)?.powerGrants, {
-      systemId,
-      columnIds: [],
-      label: `Trait ${index + 1}`,
-      maxLevel
-    });
-    parsed.push({ ...link, powerGrants });
+        return {
+          trait,
+          ...(hasLevel && { level: level as number }),
+          ...(uses !== undefined && uses !== null && { uses: await atField('uses', () => parseFeatureUses(uses, context)) }),
+          proficiencies: await atField('proficiencies', () => parseProficiencyGrants(proficiencies, systemId, position)),
+          featGrants: await atField('featGrants', () => parseFeatGrants(featGrants, systemId, position)),
+          powerGrants: await atField('powerGrants', () => parsePowerGrants(powerGrants, { ...context, label: position })),
+          choices: parsedChoices
+        };
+      })
+    );
   }
 
   const ids = links.map((link) => link.trait);
   const inSystem = await Trait.countDocuments({ _id: { $in: ids }, system: systemId });
   if (new Set(ids).size !== ids.length || inSystem !== ids.length) {
-    throw new AppError("Traits must be distinct traits from this system", 400);
+    throw new AppError('Traits must be distinct traits from this system', 400);
   }
 
-  return parsed;
+  return links;
 };
 
 // Notes on a race's senses and defenses are short plain text

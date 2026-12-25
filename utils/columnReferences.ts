@@ -25,11 +25,17 @@ export interface ColumnReference {
 // A stored ScalingAmount, as far as columns go
 type Amount = { type: string; column?: Types.ObjectId };
 
+// What a choice option grants, as far as columns go
+interface OptionGrants {
+  featGrants?: Array<{ count?: Amount }>;
+  powerGrants?: Array<{ count?: Amount; casting?: { uses?: { amount: Amount; shortRestRegain?: Amount } } }>;
+}
+
 interface FeatureUsingColumns {
   name: string;
   entity: Types.ObjectId;
   uses?: { amount: Amount; shortRestRegain?: Amount };
-  choices?: Array<{ name: string; count: Amount }>;
+  choices?: Array<{ name: string; count: Amount; options?: Array<OptionGrants> }>;
   weaponMastery?: { count: Amount };
   featGrants?: Array<{ count?: Amount }>;
   powerGrants?: Array<{ count?: Amount; casting?: { uses?: { amount: Amount; shortRestRegain?: Amount } } }>;
@@ -157,6 +163,39 @@ const FEATURE_POWER_GRANT_COUNTS: ColumnReference = {
   }
 };
 
+// Feat and power grant counts (and grant casting uses) that are a column, on
+// the choice options of role and subrole features (Divine Order: Protector)
+const FEATURE_OPTION_GRANT_COUNTS: ColumnReference = {
+  usedBy: 'feature option grants',
+  find: async (roleId, columnIds) => {
+    const features = await findRoleFeatures(
+      roleId,
+      {
+        $or: [
+          { 'choices.options.featGrants.count.column': { $in: columnIds } },
+          { 'choices.options.powerGrants.count.column': { $in: columnIds } },
+          { 'choices.options.powerGrants.casting.uses.amount.column': { $in: columnIds } },
+          { 'choices.options.powerGrants.casting.uses.shortRestRegain.column': { $in: columnIds } }
+        ]
+      },
+      'choices'
+    );
+
+    return features.flatMap((feature) => [
+      ...new Set(
+        (feature.choices ?? [])
+          .flatMap((choice) => choice.options ?? [])
+          .flatMap((option) => [
+            ...(option.featGrants ?? []).map((grant) => grant.count),
+            ...(option.powerGrants ?? []).flatMap((grant) => [grant.count, grant.casting?.uses?.amount, grant.casting?.uses?.shortRestRegain])
+          ])
+          .filter((amount): amount is Amount => amount?.type === 'column' && !!amount.column)
+          .map((amount) => amount.column!.toString())
+      )
+    ].map((column) => ({ column, name: feature.label })));
+  }
+};
+
 // Casting tier 0 and prepared counts that are a column, on the role and its
 // subroles ("Wizard: Spellcasting", "Eldritch Knight: Spellcasting")
 const CASTING_COUNTS: ColumnReference = {
@@ -200,6 +239,7 @@ export const COLUMN_REFERENCES: ColumnReference[] = [
   FEATURE_WEAPON_MASTERY_COUNTS,
   FEATURE_FEAT_GRANT_COUNTS,
   FEATURE_POWER_GRANT_COUNTS,
+  FEATURE_OPTION_GRANT_COUNTS,
   CASTING_COUNTS
 ];
 
