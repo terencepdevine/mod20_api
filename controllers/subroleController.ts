@@ -14,6 +14,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
+import { routeParam } from '../utils/routeParams';
 
 // Subrole routes are nested under /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles
 
@@ -113,7 +114,7 @@ exports.getSubroles = catchAsync(async (req: Request, res: Response) => {
 
 exports.getSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { role } = await findRole(req);
-  const subrole = await Subrole.findOne(subroleFilter(role, req.params.subroleSlug), null, {
+  const subrole = await Subrole.findOne(subroleFilter(role, routeParam(req, 'subroleSlug')), null, {
     populateFeatures: true
   });
   if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));
@@ -138,14 +139,14 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
   const { role, maxLevel } = await findRole(req);
   const data = await parseForRole(req, role, maxLevel, true);
   if (data.name !== undefined) {
-    const stored = await Subrole.findOne(subroleFilter(role, req.params.subroleSlug), '_id', {
+    const stored = await Subrole.findOne(subroleFilter(role, routeParam(req, 'subroleSlug')), '_id', {
       skipPopulation: true
     });
     if (!stored) return next(new AppError('No subrole found with that slug for this role', 404));
     await assertNameFree(role, data.name, stored._id);
   }
 
-  const subrole = await Subrole.findOneAndUpdate(subroleFilter(role, req.params.subroleSlug), data, {
+  const subrole = await Subrole.findOneAndUpdate(subroleFilter(role, routeParam(req, 'subroleSlug')), data, {
     returnDocument: 'after',
     runValidators: true
   });
@@ -159,7 +160,7 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
 
 exports.deleteSubrole = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { role } = await findRole(req);
-  const found = await Subrole.findOne(subroleFilter(role, req.params.subroleSlug), 'name', { skipPopulation: true });
+  const found = await Subrole.findOne(subroleFilter(role, routeParam(req, 'subroleSlug')), 'name', { skipPopulation: true });
   if (!found) return next(new AppError('No subrole found with that slug for this role', 404));
 
   // Refused while a power grant choice picks from its list (its own

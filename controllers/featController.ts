@@ -14,6 +14,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
+import { routeParam } from '../utils/routeParams';
 
 // Feat routes are nested under /api/v1/systems/:systemSlug/feats
 
@@ -109,7 +110,7 @@ exports.getAllFeats = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.getFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const feat = await Feat.findOne(featFilter(await findSystemId(req), req.params.featSlug), null, {
+  const feat = await Feat.findOne(featFilter(await findSystemId(req), routeParam(req, 'featSlug')), null, {
     populateFeatures: true
   });
   if (!feat) return next(notFound());
@@ -132,7 +133,7 @@ exports.createFeat = catchAsync(async (req: Request, res: Response) => {
 
 exports.updateFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const system = await findSystem(req);
-  const filter = featFilter(system.id, req.params.featSlug);
+  const filter = featFilter(system.id, routeParam(req, 'featSlug'));
   const stored = await Feat.findOne(filter, '_id', { skipPopulation: true });
   if (!stored) return next(notFound());
 
@@ -150,7 +151,7 @@ exports.updateFeat = catchAsync(async (req: Request, res: Response, next: NextFu
 });
 
 exports.deleteFeat = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const feat = await Feat.findOne(featFilter(await findSystemId(req), req.params.featSlug), '_id name', {
+  const feat = await Feat.findOne(featFilter(await findSystemId(req), routeParam(req, 'featSlug')), '_id name', {
     skipPopulation: true
   });
   if (!feat) return next(notFound());

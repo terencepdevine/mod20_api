@@ -16,6 +16,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, queryBoolean, queryText, sendListResult } from '../utils/listQuery';
+import { routeParam } from '../utils/routeParams';
 
 // Power routes are nested under /api/v1/systems/:systemSlug/powers
 
@@ -220,7 +221,7 @@ exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.getPower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const power = await Power.findOne(powerFilter(await findSystemId(req), req.params.powerSlug));
+  const power = await Power.findOne(powerFilter(await findSystemId(req), routeParam(req, 'powerSlug')));
   if (!power) return next(notFound());
 
   sendItem(res, power);
@@ -242,7 +243,7 @@ exports.createPower = catchAsync(async (req: Request, res: Response) => {
 
 exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const systemId = await findSystemId(req);
-  const filter = powerFilter(systemId, req.params.powerSlug);
+  const filter = powerFilter(systemId, routeParam(req, 'powerSlug'));
   const stored: StoredPower | null = await Power.findOne(
     filter,
     'powerSystem tier higherTiers tierZeroUpgrade effects savingThrow saveEffect',
@@ -267,7 +268,7 @@ exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextF
 const POWER_REFERENCES = powerGrantReferences('powers.power');
 
 exports.deletePower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const filter = powerFilter(await findSystemId(req), req.params.powerSlug);
+  const filter = powerFilter(await findSystemId(req), routeParam(req, 'powerSlug'));
   const found = await Power.findOne(filter, '_id name', { skipPopulation: true });
   if (!found) return next(notFound());
 

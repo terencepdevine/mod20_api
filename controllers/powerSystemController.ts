@@ -11,6 +11,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, ORDERED_LIST, parseListQuery, sendListResult } from '../utils/listQuery';
+import { routeParam } from '../utils/routeParams';
 
 // Power system routes are nested under /api/v1/systems/:systemSlug/power-systems
 
@@ -55,7 +56,7 @@ exports.getAllPowerSystems = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.getPowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const powerSystem = await PowerSystem.findOne(powerSystemFilter(await findSystemId(req), req.params.powerSystemSlug)).populate(
+  const powerSystem = await PowerSystem.findOne(powerSystemFilter(await findSystemId(req), routeParam(req, 'powerSystemSlug'))).populate(
     RESOURCE_TABLE_RECHARGES
   );
   if (!powerSystem) return next(notFound());
@@ -76,7 +77,7 @@ exports.createPowerSystem = catchAsync(async (req: Request, res: Response) => {
 
 exports.updatePowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const system = await findSystem(req);
-  const filter = powerSystemFilter(system.id, req.params.powerSystemSlug);
+  const filter = powerSystemFilter(system.id, routeParam(req, 'powerSystemSlug'));
   const stored: StoredPowerSystem | null = await PowerSystem.findOne(
     filter,
     'maxTier labels rules categories components resourceTables multiclassTable'
@@ -97,7 +98,7 @@ exports.updatePowerSystem = catchAsync(async (req: Request, res: Response, next:
 // Refused while anything belongs to or uses the power system
 exports.deletePowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const powerSystem = await PowerSystem.findOne(
-    powerSystemFilter(await findSystemId(req), req.params.powerSystemSlug),
+    powerSystemFilter(await findSystemId(req), routeParam(req, 'powerSystemSlug')),
     '_id name'
   );
   if (!powerSystem) return next(notFound());

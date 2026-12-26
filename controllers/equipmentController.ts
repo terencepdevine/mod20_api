@@ -12,6 +12,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
+import { routeParam } from '../utils/routeParams';
 
 // Equipment routes are nested under /api/v1/systems/:systemSlug/equipment
 
@@ -103,7 +104,7 @@ exports.getAllEquipment = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.getEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const item = await Equipment.findOne(itemFilter(await findSystemId(req), req.params.equipmentSlug));
+  const item = await Equipment.findOne(itemFilter(await findSystemId(req), routeParam(req, 'equipmentSlug')));
   if (!item) return next(new AppError('No item found with that slug in this system', 404));
 
   sendItem(res, item);
@@ -124,7 +125,7 @@ exports.createEquipment = catchAsync(async (req: Request, res: Response) => {
 
 exports.updateEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const system = await findSystem(req);
-  const filter = itemFilter(system.id, req.params.equipmentSlug);
+  const filter = itemFilter(system.id, routeParam(req, 'equipmentSlug'));
   const stored = await Equipment.findOne(filter, '_id type', { skipPopulation: true });
   if (!stored) return next(new AppError('No item found with that slug in this system', 404));
 
@@ -138,7 +139,7 @@ exports.updateEquipment = catchAsync(async (req: Request, res: Response, next: N
 });
 
 exports.deleteEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const filter = itemFilter(await findSystemId(req), req.params.equipmentSlug);
+  const filter = itemFilter(await findSystemId(req), routeParam(req, 'equipmentSlug'));
   const item = await Equipment.findOne(filter, '_id name', { skipPopulation: true });
   if (!item) return next(new AppError('No item found with that slug in this system', 404));
 
