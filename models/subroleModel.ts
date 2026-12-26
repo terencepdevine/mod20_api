@@ -107,8 +107,8 @@ subroleSchema.pre('validate', setSlug);
 subroleSchema.pre('findOneAndUpdate', setSlug);
 
 // Populated shape must match SubroleType in @mod20/types
-subroleSchema.pre(/^find/, function (this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+subroleSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   // The parent role summary: its columns (column amounts of features) and the
   // level the subrole is chosen at
@@ -120,7 +120,6 @@ subroleSchema.pre(/^find/, function (this: any, next: () => void) {
   if (this.options.populateFeatures) {
     this.populate({ path: 'features', options: { sort: { level: 1, order: 1 } } });
   }
-  next();
 });
 
 const Subrole: Model<SubroleDocument> = mongoose.model<SubroleDocument>('Subrole', subroleSchema);

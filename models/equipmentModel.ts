@@ -209,8 +209,8 @@ equipmentSchema.pre('findOneAndUpdate', setSlug);
 
 // Populated shape must match EquipmentType in @mod20/types: list items and
 // abilities in full, other items as summaries (EquipmentSummary)
-equipmentSchema.pre(/^find/, function(this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+equipmentSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({
     path: 'weapon.category weapon.damage.damageType weapon.properties.property weapon.mastery armor.category tool.proficiency gear.category',
@@ -223,7 +223,6 @@ equipmentSchema.pre(/^find/, function(this: any, next: () => void) {
       select: 'name slug type',
       options: { skipPopulation: true }
     });
-  next();
 });
 
 const Equipment: Model<EquipmentDocument> = mongoose.model<EquipmentDocument>('Equipment', equipmentSchema);

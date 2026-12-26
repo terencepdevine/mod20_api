@@ -140,7 +140,7 @@ exports.updateFeat = catchAsync(async (req: Request, res: Response, next: NextFu
   await assertNameFree(system.id, changes.$set.name, stored._id);
 
   const feat = await Feat.findOneAndUpdate(filter, toUpdate(changes), {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
     populateFeatures: true
   });

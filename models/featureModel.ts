@@ -196,8 +196,8 @@ const featureSchema = new Schema<FeatureDocument>(
 addProficiencyGrants(featureSchema, 'proficiencies');
 
 // Populated shape must match FeatureType in @mod20/types
-featureSchema.pre(/^find/, function (this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+featureSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
   this.populate({ path: amountAbilityPaths('weaponMastery.count'), select: 'name abbr description' })
     // Skills or list items, by each grant's category, and tool groups
     .populate({ path: 'proficiencies.options proficiencies.group weaponMastery.categories', select: 'name description' });
@@ -209,7 +209,6 @@ featureSchema.pre(/^find/, function (this: any, next: () => void) {
   ]) {
     this.populate(options);
   }
-  next();
 });
 
 // Role/race pages list an entity's features in level order

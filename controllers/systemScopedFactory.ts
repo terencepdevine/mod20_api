@@ -85,7 +85,8 @@ export const systemScopedHandlers = <TDoc>(
       const session = await mongoose.startSession();
       try {
         await session.withTransaction(async () => {
-          [doc] = (await EntityModel.create([data], { session })) as Array<TDoc & { _id: Types.ObjectId }>;
+          // One new document, saved in the transaction (what create([data]) does)
+          doc = (await new EntityModel(data).save({ session })) as unknown as TDoc & { _id: Types.ObjectId };
           if (onCreate) await onCreate(doc, session);
         });
       } finally {
@@ -100,7 +101,7 @@ export const systemScopedHandlers = <TDoc>(
       const doc = await EntityModel.findOneAndUpdate(
         filter,
         { ...(await pickFields(req.body, filter.system)), updatedAt: new Date() },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       );
       if (!doc) return next(new AppError(`No ${label} found with that slug`, 404));
 

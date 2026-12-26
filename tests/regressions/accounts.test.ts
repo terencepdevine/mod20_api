@@ -60,7 +60,7 @@ it('a failed email is a 500 AppError and clears the token', async () => {
   expect(user.passwordResetToken).toBeUndefined();
 });
 
-it('only user and admin are roles', () => {
+it('only user and admin are roles', async () => {
   const user = new User({ name: 'X', email: 'x@example.test', password: PASSWORD, passwordConfirm: PASSWORD, role: 'lead-guide' });
-  expect(user.validateSync()?.errors.role).toBeDefined();
+  await expect(user.validate()).rejects.toMatchObject({ errors: { role: expect.anything() } });
 });

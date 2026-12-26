@@ -418,8 +418,8 @@ raceSchema.virtual('subraces', {
 });
 
 // Populated shape must match RaceType in @mod20/types
-raceSchema.pre(/^find/, function(this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+raceSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   // Parent and subraces are summaries (RaceSummaryType). skipPopulation stops
   // their own queries populating in turn (a parent's subraces' parent, ...).
@@ -478,7 +478,6 @@ raceSchema.pre(/^find/, function(this: any, next: () => void) {
     .populate({ path: 'parentRace', select: 'name slug', options: summaryOptions })
     // parentRace is selected so the virtual can match subraces to this race
     .populate({ path: 'subraces', select: 'name slug parentRace', options: summaryOptions });
-  next();
 });
 
 const Race = mongoose.model<RaceDocument>('Race', raceSchema);

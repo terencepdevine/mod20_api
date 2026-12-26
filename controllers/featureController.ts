@@ -303,7 +303,7 @@ exports.updateFeature = catchAsync(async (req: Request, res: Response, next: Nex
   const feature = await Feature.findOneAndUpdate(
     ownerFilter(owner, req.params.featureId),
     Object.keys(changes.$unset).length ? changes : { $set: changes.$set },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!feature) return next(notFound(owner));
 

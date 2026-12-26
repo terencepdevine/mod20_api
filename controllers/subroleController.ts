@@ -146,7 +146,7 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
   }
 
   const subrole = await Subrole.findOneAndUpdate(subroleFilter(role, req.params.subroleSlug), data, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true
   });
   if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));

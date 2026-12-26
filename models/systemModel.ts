@@ -256,8 +256,8 @@ const systemSchema = new Schema<SystemDocument>(
 systemSchema.pre('validate', setSlug);
 systemSchema.pre('findOneAndUpdate', setSlug);
 
-systemSchema.pre(/^find/, function(this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+systemSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({
     path: 'gameplay.abilities',
@@ -278,7 +278,6 @@ systemSchema.pre(/^find/, function(this: any, next: () => void) {
     path: 'gameplay.startingLanguages.options gameplay.startingLanguages.group',
     select: 'name description'
   });
-  next();
 });
 
 const System = mongoose.model<SystemDocument>(

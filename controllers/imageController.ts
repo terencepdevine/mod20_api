@@ -218,7 +218,7 @@ exports.updateImage = catchAsync(
     }
 
     const image = await Image.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true
     });
 

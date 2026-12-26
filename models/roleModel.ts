@@ -241,8 +241,8 @@ roleSchema.pre('validate', setSlug);
 roleSchema.pre('findOneAndUpdate', setSlug);
 
 // Populated shape must match RoleType in @mod20/types
-roleSchema.pre(/^find/, function(this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+roleSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({
     path: 'primaryAbilities.abilities savingThrows multiclass.prerequisites.abilities',
@@ -269,7 +269,6 @@ roleSchema.pre(/^find/, function(this: any, next: () => void) {
       options: { sort: { level: 1, order: 1 } } // Sort by level, then by order
     });
   }
-  next();
 });
 
 const Role: Model<RoleDocument> = mongoose.model<RoleDocument>('Role', roleSchema);

@@ -254,7 +254,7 @@ exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextF
   const changes = await parsePowerInput(req.body, systemId, powerSystem, stored);
   await assertNameFree(systemId, changes.$set.name, stored._id);
 
-  const power = await Power.findOneAndUpdate(filter, toUpdate(changes), { new: true, runValidators: true });
+  const power = await Power.findOneAndUpdate(filter, toUpdate(changes), { returnDocument: 'after', runValidators: true });
   if (!power) return next(notFound());
 
   sendItem(res, power);

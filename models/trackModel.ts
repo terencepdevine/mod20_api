@@ -176,10 +176,9 @@ trackSchema.pre('validate', async function (this: mongoose.HydratedDocument<Trac
 });
 
 // Threshold conditions come with their name and slug; pass skipPopulation for ids
-trackSchema.pre(/^find/, function (this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+trackSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
   this.populate({ path: 'thresholds.conditions', select: 'name slug' });
-  next();
 });
 
 const Track: Model<TrackDocument> = mongoose.model<TrackDocument>('Track', trackSchema);

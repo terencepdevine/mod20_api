@@ -114,7 +114,7 @@ exports.updateBackground = catchAsync(async (req: Request, res: Response, next: 
   await assertNameFree(systemId, changes.$set.name, stored._id);
 
   const background = await Background.findOneAndUpdate(filter, toUpdate(changes), {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
     populateFeatures: true
   });

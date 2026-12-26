@@ -25,7 +25,7 @@ export const deleteOne = <T>(EntityModel: Model<T>) =>
 export const updateOne = <T>(EntityModel: Model<T>) =>
   catchAsync(async (req: Request, res: Response, next: NextFunction) => {
     const doc = await EntityModel.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true
     });
 

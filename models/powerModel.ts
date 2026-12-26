@@ -218,8 +218,8 @@ powerSchema.pre('validate', setSlug);
 powerSchema.pre('findOneAndUpdate', setSlug);
 
 // Populated shape must match PowerType in @mod20/types
-powerSchema.pre(/^find/, function (this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+powerSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({ path: 'powerSystem', select: 'name slug labels rules maxTier categories components' })
     .populate({
@@ -234,7 +234,6 @@ powerSchema.pre(/^find/, function (this: any, next: () => void) {
       options: { skipPopulation: true },
       populate: { path: 'role', select: 'name slug', options: { skipPopulation: true } }
     });
-  next();
 });
 
 const Power: Model<PowerDocument> = mongoose.model<PowerDocument>('Power', powerSchema);

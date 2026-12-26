@@ -86,7 +86,7 @@ exports.updatePowerSystem = catchAsync(async (req: Request, res: Response, next:
   const changes = await parsePowerSystemInput(req.body, system.id, system.maxLevel, stored);
   await assertNameFree(system.id, changes.name, stored._id);
 
-  const powerSystem = await PowerSystem.findOneAndUpdate(filter, { $set: changes }, { new: true, runValidators: true }).populate(
+  const powerSystem = await PowerSystem.findOneAndUpdate(filter, { $set: changes }, { returnDocument: 'after', runValidators: true }).populate(
     RESOURCE_TABLE_RECHARGES
   );
   if (!powerSystem) return next(notFound());

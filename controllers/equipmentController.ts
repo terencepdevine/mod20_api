@@ -131,7 +131,7 @@ exports.updateEquipment = catchAsync(async (req: Request, res: Response, next: N
   const parsed = await parseEquipmentInput(req.body, system, { id: stored._id, type: stored.type });
   await assertNameFree(system.id, parsed.data.name, stored._id);
 
-  const item = await Equipment.findOneAndUpdate(filter, toUpdate(parsed), { new: true, runValidators: true });
+  const item = await Equipment.findOneAndUpdate(filter, toUpdate(parsed), { returnDocument: 'after', runValidators: true });
   if (!item) return next(new AppError('No item found with that slug in this system', 404));
 
   sendItem(res, item);

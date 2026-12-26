@@ -26,14 +26,13 @@ const skillSchema = new Schema<SkillDocument>({
 skillSchema.index({ system: 1, order: 1 });
 
 // Populated shape must match SkillType in @mod20/types
-skillSchema.pre(/^find/, function(this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+skillSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({
     path: 'relatedAbility',
     select: 'name abbr'
   });
-  next();
 });
 
 const Skill: Model<SkillDocument> = mongoose.model<SkillDocument>('Skill', skillSchema);
