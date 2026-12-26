@@ -93,7 +93,8 @@ app.use('/api/v1/users', userRouter);
 app.use('/api/v1/images', imageRouter);
 app.use('/api/v1/pdfs', pdfRouter);
 
-app.all('*', (req: Request, res: Response, next: NextFunction) => {
+// Anything no route answered (Express 5 names wildcards; this matches "/" too)
+app.all('/{*path}', (req: Request, res: Response, next: NextFunction) => {
   next(new AppError(`Can't find ${req.originalUrl} on this server!`, 404));
 });
 

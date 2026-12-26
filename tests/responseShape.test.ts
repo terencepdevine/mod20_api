@@ -16,12 +16,12 @@ interface Layer {
   name?: string;
   handle: { stack?: Layer[] };
 }
-// The catch-all '*' (app.ts's 404 for unknown paths) isn't a GET route of its own
+// The catch-all '/{*path}' (app.ts's 404 for unknown paths) isn't a GET route of its own
 const countGetRoutes = (stack: Layer[]): number =>
   stack.reduce(
     (count, layer) =>
       count +
-      (layer.route?.methods.get && layer.route.path !== '*' ? 1 : 0) +
+      (layer.route?.methods.get && layer.route.path !== '/{*path}' ? 1 : 0) +
       (layer.name === 'router' && layer.handle.stack ? countGetRoutes(layer.handle.stack) : 0),
     0
   );
@@ -151,7 +151,8 @@ const getRoutes = (): Array<[string, 'item' | 'list']> => {
 };
 
 it('covers every GET route the app has', () => {
-  const router = (app as unknown as { _router: { stack: Layer[] } })._router;
+  // Express 5 exposes the app's router as app.router (Express 4: app._router)
+  const router = (app as unknown as { router: { stack: Layer[] } }).router;
   expect(getRoutes()).toHaveLength(countGetRoutes(router.stack));
 });
 
