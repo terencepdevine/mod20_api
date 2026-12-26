@@ -287,11 +287,11 @@ export const findItemsInUse = async (
   const messages: string[] = [];
 
   for (const { modelName, path, usedBy } of references) {
-    const referencing: Array<Record<string, unknown> & { name: string }> = await mongoose
+    const referencing = await mongoose
       .model(modelName)
       .find({ [path]: { $in: items.map((item) => item._id) } }, `name ${path}`)
       .setOptions({ skipPopulation: true })
-      .lean();
+      .lean<Array<Record<string, unknown> & { name: string }>>();
 
     // The referenced id(s) at a dotted path. Arrays can appear at any step:
     // 'size.options' is a list of ids, 'senses.sense' a list of objects.

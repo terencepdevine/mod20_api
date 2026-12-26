@@ -337,7 +337,7 @@ it('removeSystemCharacters unsets character and drops the old collection', async
   expect(await systems.countDocuments({ character: { $exists: true } })).toBe(1);
   runScript('removeSystemCharacters.js', true);
   expect(await systems.countDocuments({ character: { $exists: true } })).toBe(0);
-  expect(await mongoose.connection.db.listCollections({ name: 'systemcharacters' }).toArray()).toEqual([]);
+  expect(await mongoose.connection.db!.listCollections({ name: 'systemcharacters' }).toArray()).toEqual([]);
   expect(runScript('removeSystemCharacters.js')).toMatch(/systemcharacters: no collection/);
 });
 

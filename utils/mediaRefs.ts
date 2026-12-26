@@ -93,11 +93,11 @@ export const assertMediaInSystem = async (systemId: Types.ObjectId | string, fie
 export const findMediaUsers = async (references: MediaReference[], key: string): Promise<string[]> => {
   const found: string[] = [];
   for (const { modelName, path, usedBy } of references) {
-    const docs: Array<{ name: string }> = await mongoose
+    const docs = await mongoose
       .model(modelName)
       .find({ [path]: key }, 'name')
       .setOptions({ skipPopulation: true })
-      .lean();
+      .lean<Array<{ name: string }>>();
     if (docs.length) found.push(`${usedBy}: ${docs.map((doc) => doc.name).join(', ')}`);
   }
   return found;
