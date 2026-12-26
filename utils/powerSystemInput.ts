@@ -40,7 +40,9 @@ export const MAX_COMPONENTS = 10;
 export const MAX_RESOURCE_TABLES = 10;
 export const RESOURCE_VALUE_MAX = 999; // Uses, points, capacity and costs: 0 to 999
 export const RESOURCE_TABLE_KINDS: readonly ResourceTableKind[] = ['slots', 'singleTier', 'pool', 'capacity'];
-export const RECHARGES = ['shortRest', 'longRest'] as const;
+
+/** What a power system response populates: each table's recharge ({ id, name, slug }) */
+export const RESOURCE_TABLE_RECHARGES = { path: 'resourceTables.recharge', select: 'name slug', options: { skipPopulation: true } };
 export const MULTICLASS_FRACTIONS: readonly ResourceTableMulticlass['fraction'][] = [1, 0.5, 0.333];
 export const MULTICLASS_ROUNDINGS: readonly ResourceTableMulticlass['rounding'][] = ['down', 'up'];
 
@@ -343,13 +345,14 @@ const parseResourceTables = (
       throw new AppError(`${position}: kind must be slots, singleTier, pool or capacity`, 400);
     }
     if (kind === 'singleTier' && maxTier < 1) throw new AppError(`${position}: a singleTier table needs a max tier of 1 or more`, 400);
-    if (!RECHARGES.includes(input.recharge as (typeof RECHARGES)[number])) {
-      throw new AppError(`${position}: recharge must be "shortRest" or "longRest"`, 400);
+    // An id; checked against the system's recharges by assertRecharges
+    if (typeof input.recharge !== 'string' || !isHexId(input.recharge)) {
+      throw new AppError(`${position}: recharge must be one of this system's recharges`, 400);
     }
     const base = {
       _id,
       name,
-      recharge: input.recharge as (typeof RECHARGES)[number],
+      recharge: new Types.ObjectId(input.recharge),
       multiclass: parseMulticlass(input.multiclass, position)
     };
     const rows = parseRows(input.rows, kind, maxLevel, maxTier, position);
@@ -409,8 +412,17 @@ const fitTablesToTier = (tables: StoredResourceTable[], maxTier: number): Stored
  * maxTier is refused while anything uses a tier above it. The controller
  * checks the name is free.
  */
+/** Throws a 400 unless every table's recharge is an item of the system's recharges list */
+const assertRecharges = async (systemId: Types.ObjectId, tables: StoredResourceTable[]): Promise<void> => {
+  const SystemListItem = require('../models/systemListItemModel');
+  const ids = [...new Set(tables.map((table) => table.recharge.toString()))];
+  const found = await SystemListItem.countDocuments({ _id: { $in: ids }, system: systemId, kind: 'recharges' });
+  if (found !== ids.length) throw new AppError("Each resource table's recharge must be one of this system's recharges", 400);
+};
+
 export const parsePowerSystemInput = async (
   body: unknown,
+  systemId: Types.ObjectId,
   maxLevel: number,
   stored?: StoredPowerSystem
 ): Promise<PowerSystemChanges> => {
@@ -478,6 +490,7 @@ export const parsePowerSystemInput = async (
   if (has('resourceTables')) {
     await problems.check('resourceTables', async () => {
       tables = parseResourceTables(input.resourceTables, stored?.resourceTables ?? [], maxLevel, maxTier);
+      await assertRecharges(systemId, tables);
       if (stored) await assertRemovedUnused('resourceTables', stored.resourceTables, tables);
       changes.resourceTables = tables;
     });

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { Types } from 'mongoose';
-import { FeatureEntityType } from '@mod20/types';
+import { AmountColumn } from '../utils/scalingAmount';
+import { FeatureEntityType, RoleColumnFormat } from '@mod20/types';
 import {
   FeatureChanges,
   FeatureOwnerContext,
@@ -40,7 +41,7 @@ interface FeatureOwner {
   minLevel: number; // 1 for a role, the role's subrole level for a subrole
   // Class table columns column amounts can count: the role's (also for its
   // subroles); a feat or background has none
-  columnIds: string[];
+  columns: AmountColumn[];
 }
 
 /**
@@ -67,7 +68,7 @@ const findOwner = async (req: Request) => {
       label: 'background',
       levelled: false,
       minLevel: 1,
-      columnIds: []
+      columns: []
     };
     return { system, owner };
   }
@@ -81,7 +82,7 @@ const findOwner = async (req: Request) => {
       label: 'feat',
       levelled: false,
       minLevel: 1,
-      columnIds: []
+      columns: []
     };
     return { system, owner };
   }
@@ -91,7 +92,11 @@ const findOwner = async (req: Request) => {
   });
   if (!role) throw new AppError('No role found with that slug in this system', 404);
 
-  const columnIds = role.columns.map((column: { _id: Types.ObjectId }) => column._id.toString());
+  const columns: AmountColumn[] = role.columns.map((column: { _id: Types.ObjectId; name: string; format: RoleColumnFormat }) => ({
+    id: column._id.toString(),
+    name: column.name,
+    format: column.format
+  }));
   if (subroleSlug === undefined) {
     const owner: FeatureOwner = {
       _id: role._id,
@@ -99,7 +104,7 @@ const findOwner = async (req: Request) => {
       label: 'role',
       levelled: true,
       minLevel: 1,
-      columnIds
+      columns
     };
     return { system, owner };
   }
@@ -112,7 +117,7 @@ const findOwner = async (req: Request) => {
     label: 'subrole',
     levelled: true,
     minLevel: role.subroleLevel,
-    columnIds
+    columns
   };
   return { system, owner };
 };
@@ -136,7 +141,7 @@ const featureContext = (
   levelled: owner.levelled,
   ownerLabel: owner.label,
   minLevel: owner.minLevel,
-  columnIds: owner.columnIds
+  columns: owner.columns
 });
 
 interface ChoiceLevels {

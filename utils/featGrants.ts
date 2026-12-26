@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { FeatGrantInput } from '@mod20/types';
-import { parseScalingAmount } from './scalingAmount';
+import { parseScalingAmount, AmountColumn } from './scalingAmount';
 import { isHexId } from './objectId';
 
 const AppError = require('./appError');
@@ -22,7 +22,7 @@ const idList = (value: unknown, label: string): string[] => {
  * Validates feat grants (FeatGrantInput) for anything that grants feats
  * (role, subrole and feat features; race traits): at most 5. A fixed grant
  * names 1 or more feats of the system. A choice has a count (a
- * ScalingAmount; column amounts count columnIds) and categories of the
+ * ScalingAmount; column amounts count columns) and categories of the
  * system's feat-categories, feats or both; with both, every feat must be in
  * one of the categories. label prefixes messages ('Trait 2').
  */
@@ -30,7 +30,7 @@ export const parseFeatGrants = async (
   raw: unknown,
   systemId: Types.ObjectId,
   label: string,
-  columnIds: string[] = []
+  columns: AmountColumn[] = []
 ): Promise<FeatGrantInput[]> => {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new AppError(`${label}: featGrants must be a list`, 400);
@@ -77,7 +77,7 @@ export const parseFeatGrants = async (
         ? { type, feats: featIds }
         : {
             type,
-            count: await parseScalingAmount(count, { systemId, columnIds, label: `${position}: count` }),
+            count: await parseScalingAmount(count, { systemId, columns, label: `${position}: count` }),
             categories: categoryIds,
             ...(featIds.length && { feats: featIds })
           }

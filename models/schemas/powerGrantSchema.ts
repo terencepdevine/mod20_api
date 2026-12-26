@@ -1,6 +1,6 @@
 import { Schema } from 'mongoose';
-import { scalingAmountSchema } from './scalingAmountSchema';
-import { RECHARGES } from '../../utils/featureInput';
+import { amountAbilityPaths, scalingAmountSchema } from './scalingAmountSchema';
+import { featureUsesPopulates, featureUsesSchema } from './featureUsesSchema';
 
 type Doc = Record<string, unknown>;
 const noId = { _id: false };
@@ -43,14 +43,7 @@ const toJSON = { toJSON: { transform: toPowerGrantJSON }, toObject: { transform:
 // How granted powers are cast outside the character's casting (PowerGrantCasting)
 const powerGrantCastingSchema = new Schema(
   {
-    uses: new Schema(
-      {
-        amount: { type: scalingAmountSchema, required: true },
-        recharge: { type: String, required: true, enum: RECHARGES },
-        shortRestRegain: scalingAmountSchema
-      },
-      noId
-    ),
+    uses: featureUsesSchema,
     withoutResource: { type: Boolean, default: false },
     ability: { type: Schema.Types.ObjectId, ref: 'Ability' },
     // The player picks the ability (read back as ability: "choice")
@@ -103,8 +96,6 @@ export const powerGrantPopulates = (path: string) => [
     options: { skipPopulation: true },
     populate: { path: 'role', select: 'name slug', options: { skipPopulation: true } }
   },
-  {
-    path: `${path}.count.ability ${path}.casting.ability ${path}.casting.uses.amount.ability ${path}.casting.uses.shortRestRegain.ability`,
-    select: 'name abbr description'
-  }
+  { path: `${amountAbilityPaths(`${path}.count`)} ${path}.casting.ability`, select: 'name abbr description' },
+  ...featureUsesPopulates(`${path}.casting.uses`)
 ];

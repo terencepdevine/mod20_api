@@ -6,21 +6,28 @@ import {
   PowerSystemLabels,
   PowerSystemRules
 } from '@mod20/types';
-import { parseScalingAmount } from './scalingAmount';
+import { parseScalingAmount, AmountColumn } from './scalingAmount';
+import { assertRecharge } from './featureInput';
 import { parseRichText } from './richText';
 import { isHexId } from './objectId';
 import { FieldErrors } from './fieldErrors';
 
 const AppError = require('./appError');
 
-export const CASTING_CHANGE_WHEN: readonly PowerCastingChange['when'][] = ['shortRest', 'longRest', 'levelUp'];
+/**
+ * A casting entry as stored: changePrepared keeps the recharges item as
+ * recharge, or none for "levelUp" (castingSchema reads it back as when)
+ */
+export type StoredCastingEntry = Omit<PowerCastingInput, 'changePrepared'> & {
+  changePrepared: { recharge?: string; count: PowerCastingChange<string>['count'] };
+};
 export const CASTING_RITUALS: readonly PowerCastingRitual[] = ['none', 'prepared', 'book'];
 export const CASTING_CHANGE_COUNT_MAX = 999;
 
 export interface ParseCastingOptions {
   systemId: Types.ObjectId;
   // The owning role's class table columns: column amounts can count them
-  columnIds: string[];
+  columns: AmountColumn[];
   // Prefixes messages: "Role", "Subrole"
   label: string;
   maxLevel: number; // The system's: startLevel is at most this
@@ -53,7 +60,7 @@ const asObject = (raw: unknown, label: string): Fields => {
  * - resourceTable: one of that power system's tables
  * - tierZero: an amount (see parseScalingAmount), only when the power system
  *   has a tier 0; prepared: an amount
- * - changePrepared: { when: shortRest | longRest | levelUp, count: "any" or 1 to 999 }
+ * - changePrepared: { when: one of the system's recharges or "levelUp", count: "any" or 1 to 999 }
  * - ritual: "none", or "prepared" / "book" when the power system has rituals
  *   ("book" also needs books)
  * - focus: distinct gear-categories items, only when it has focuses
@@ -62,8 +69,8 @@ const asObject = (raw: unknown, label: string): Fields => {
  */
 export const parseCasting = async (
   raw: unknown,
-  { systemId, columnIds, label, maxLevel, minLevel = 1 }: ParseCastingOptions
-): Promise<PowerCastingInput[]> => {
+  { systemId, columns, label, maxLevel, minLevel = 1 }: ParseCastingOptions
+): Promise<StoredCastingEntry[]> => {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new AppError(`${label}: casting must be a list`, 400);
   if (!raw.length) return [];
@@ -79,9 +86,9 @@ export const parseCasting = async (
 
   // Every entry's problems, each at its path ("1.prepared")
   const problems = new FieldErrors();
-  const casting: PowerCastingInput[] = [];
+  const casting: StoredCastingEntry[] = [];
   for (const [index, entry] of raw.entries()) {
-    const parsed = await problems.check(String(index), async (): Promise<PowerCastingInput> => {
+    const parsed = await problems.check(String(index), async (): Promise<StoredCastingEntry> => {
       const input = asObject(entry, `${label}: casting ${index + 1}`);
       const powerSystem = powerSystems.find((doc) => isId(input.powerSystem) && doc._id.equals(input.powerSystem));
       if (!powerSystem) {
@@ -114,22 +121,25 @@ export const parseCasting = async (
       const tierZero = await fields.check('tierZero', async () => {
         if (input.tierZero === undefined || input.tierZero === null) return undefined;
         if (!labels.tierZero) throw new AppError(`${at}: ${powerSystem.name} has no tier 0`, 400);
-        return parseScalingAmount(input.tierZero, { systemId, columnIds, label: `${at}: ${labels.tierZero}` });
+        return parseScalingAmount(input.tierZero, { systemId, columns, label: `${at}: ${labels.tierZero}` });
       });
       const prepared = await fields.check('prepared', () =>
-        parseScalingAmount(input.prepared, { systemId, columnIds, label: `${at}: ${labels.prepared}` })
+        parseScalingAmount(input.prepared, { systemId, columns, label: `${at}: ${labels.prepared}` })
       );
 
-      const changePrepared = await fields.check('changePrepared', (): PowerCastingChange => {
+      const changePrepared = await fields.check('changePrepared', async (): Promise<StoredCastingEntry['changePrepared']> => {
         const change = asObject(input.changePrepared, `${at}: changePrepared`);
-        if (!CASTING_CHANGE_WHEN.includes(change.when as PowerCastingChange['when'])) {
-          throw new AppError(`${at}: changePrepared.when must be shortRest, longRest or levelUp`, 400, 'when');
-        }
+        const recharge =
+          change.when === 'levelUp'
+            ? undefined
+            : await assertRecharge(systemId, change.when, 'when').catch(() => {
+                throw new AppError(`${at}: changePrepared.when must be one of this system's recharges or levelUp`, 400, 'when');
+              });
         const count = change.count;
         if (count !== 'any' && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > CASTING_CHANGE_COUNT_MAX)) {
           throw new AppError(`${at}: changePrepared.count must be "any" or a whole number from 1 to ${CASTING_CHANGE_COUNT_MAX}`, 400, 'count');
         }
-        return { when: change.when as PowerCastingChange['when'], count: count as PowerCastingChange['count'] };
+        return { ...(recharge && { recharge }), count: count as PowerCastingChange<string>['count'] };
       });
 
       const ritual = (input.ritual ?? 'none') as PowerCastingRitual;
@@ -171,7 +181,7 @@ export const parseCasting = async (
         resourceTable: input.resourceTable as string,
         ...(tierZero && { tierZero }),
         prepared: prepared as PowerCastingInput['prepared'],
-        changePrepared: changePrepared as PowerCastingChange,
+        changePrepared: changePrepared as StoredCastingEntry['changePrepared'],
         ritual,
         focus: focus as string[],
         book: book as boolean,

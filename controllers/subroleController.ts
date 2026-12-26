@@ -28,7 +28,7 @@ const findRole = async (req: Request) => {
 
   const role = await Role.findOne(
     { slug: req.params.sectionSlug, system: system._id },
-    '_id name system columns._id subroleLevel casting.powerSystem',
+    '_id name system columns._id columns.name columns.format subroleLevel casting.powerSystem',
     { skipPopulation: true }
   );
   if (!role) throw new AppError('No role found with that slug in this system', 404);

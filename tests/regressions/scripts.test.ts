@@ -207,6 +207,68 @@ it('updateSystemListDetails updates old seeded conditions and sizes, and sets a 
   expect(again).toMatch(/System No Humanoid: NO Humanoid/);
 });
 
+it('convertRecharges seeds the list and turns stored rests into its items', async () => {
+  const id = () => new mongoose.Types.ObjectId();
+  const [old, custom] = [id(), id()];
+  const db = mongoose.connection;
+  await db.collection('systems').insertMany([
+    { _id: old, name: 'Old Rests' },
+    { _id: custom, name: 'Custom Rests' }
+  ]);
+  // Custom Rests already has its own list, without a Long Rest
+  await db.collection('systemlistitems').insertOne({ _id: id(), system: custom, kind: 'recharges', name: 'Dawn', slug: 'dawn', order: 0 });
+  const fixed = (value: number) => ({ type: 'fixed', value });
+  const grant = { type: 'fixed', powers: [], casting: { withoutResource: true, uses: { amount: fixed(1), recharge: 'longRest' } } };
+  await db.collection('features').insertMany([
+    { name: 'Old Rage', slug: 'old-rage', system: old, uses: { amount: fixed(2), recharge: 'longRest', shortRestRegain: fixed(1) }, powerGrants: [grant] },
+    { name: 'Old Option', slug: 'old-option', system: old, choices: [{ name: 'Pick', options: [{ name: 'A', powerGrants: [grant] }] }] },
+    { name: 'Custom Rage', slug: 'custom-rage', system: custom, uses: { amount: fixed(2), recharge: 'longRest' } }
+  ]);
+  await db.collection('races').insertOne({
+    name: 'Old Elf',
+    slug: 'old-elf',
+    system: old,
+    traits: [{ trait: id(), uses: { amount: fixed(1), recharge: 'shortRest' } }],
+    lineages: [{ name: 'Lineage', options: [{ name: 'Drow', levels: [{ level: 3, powerGrants: [grant] }] }] }]
+  });
+  await db.collection('powersystems').insertOne({ name: 'Old Casting', slug: 'old-casting', system: old, resourceTables: [{ _id: id(), name: 'Slots', recharge: 'longRest' }] });
+  await db.collection('roles').insertOne({
+    name: 'Old Wizard',
+    slug: 'old-wizard',
+    system: old,
+    casting: [{ changePrepared: { when: 'longRest', count: 'any' } }, { changePrepared: { when: 'levelUp', count: 1 } }]
+  });
+
+  const dry = runScript('convertRecharges.js');
+  expect(dry).toMatch(/System Old Rests: seed recharges Short Rest, Long Rest/);
+  expect(dry).toMatch(/System Old Rests: features Old Rage: 3 recharge\(s\)/);
+  expect(dry).toMatch(/System Old Rests: races Old Elf: 2 recharge\(s\)/);
+  expect(dry).toMatch(/System Old Rests: roles Old Wizard: 2 recharge\(s\)/);
+  expect(dry).toMatch(/System Custom Rests: features Custom Rage: NEEDS longRest, but the system has no long-rest recharge; left alone/);
+  expect((await db.collection('features').findOne({ name: 'Old Rage' }))?.uses.recharge).toBe('longRest');
+
+  runScript('convertRecharges.js', true);
+  const recharges = await db.collection('systemlistitems').find({ system: old, kind: 'recharges' }).sort({ order: 1 }).toArray();
+  expect(recharges.map((item) => [item.name, item.slug])).toEqual([['Short Rest', 'short-rest'], ['Long Rest', 'long-rest']]);
+  const [short, long] = recharges.map((item) => item._id);
+  const rage = await db.collection('features').findOne({ name: 'Old Rage' });
+  expect(rage?.uses).toEqual({ amount: fixed(2), recharge: long, partialRegain: { recharge: short, amount: fixed(1) } });
+  expect(rage?.powerGrants[0].casting.uses.recharge).toEqual(long);
+  expect((await db.collection('features').findOne({ name: 'Old Option' }))?.choices[0].options[0].powerGrants[0].casting.uses.recharge).toEqual(long);
+  const elf = await db.collection('races').findOne({ name: 'Old Elf' });
+  expect(elf?.traits[0].uses.recharge).toEqual(short);
+  expect(elf?.lineages[0].options[0].levels[0].powerGrants[0].casting.uses.recharge).toEqual(long);
+  expect((await db.collection('powersystems').findOne({ name: 'Old Casting' }))?.resourceTables[0].recharge).toEqual(long);
+  expect((await db.collection('roles').findOne({ name: 'Old Wizard' }))?.casting.map((entry: { changePrepared: unknown }) => entry.changePrepared)).toEqual([
+    { recharge: long, count: 'any' },
+    { count: 1 }
+  ]);
+  expect((await db.collection('features').findOne({ name: 'Custom Rage' }))?.uses.recharge).toBe('longRest');
+
+  const again = runScript('convertRecharges.js');
+  expect(again).toMatch(/0 recharges list\(s\) to seed and 0 document\(s\) to convert; 1 document\(s\) left alone/);
+});
+
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
   const systems = mongoose.connection.collection('systems');
   const characterId = new mongoose.Types.ObjectId();

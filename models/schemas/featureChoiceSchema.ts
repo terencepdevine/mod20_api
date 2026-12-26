@@ -1,9 +1,9 @@
 import { Schema } from 'mongoose';
-import { scalingAmountSchema } from './scalingAmountSchema';
+import { amountAbilityPaths, scalingAmountSchema } from './scalingAmountSchema';
 import { addProficiencyGrants } from './proficiencyGrantSchema';
 import { featGrantPopulates, featGrantSchema } from './featGrantSchema';
 import { powerGrantPopulates, powerGrantSchema } from './powerGrantSchema';
-import { CHOICE_NAME_MAX_LENGTH, MAX_CHOICE_OPTIONS, PREREQUISITE_MAX_LENGTH, RECHARGES } from '../../utils/featureInput';
+import { CHOICE_NAME_MAX_LENGTH, MAX_CHOICE_OPTIONS, PREREQUISITE_MAX_LENGTH } from '../../utils/featureInput';
 
 /**
  * Choices and uses, shared by features and race traits (FeatureChoice and
@@ -43,26 +43,11 @@ export const featureChoiceSchema = new Schema(
   virtualIds
 );
 
-// How often it can be used: an amount, a recharge, and (long rest only) uses
-// regained on a short rest
-export const featureUsesSchema = new Schema(
-  {
-    amount: { type: scalingAmountSchema, required: true },
-    recharge: { type: String, required: true, enum: RECHARGES },
-    shortRestRegain: scalingAmountSchema
-  },
-  { _id: false }
-);
-
 /** What a list of choices at path populates: counts, and each option's grants */
 export const featureChoicePopulates = (path: string) => [
-  { path: `${path}.count.ability`, select: 'name abbr description' },
+  { path: amountAbilityPaths(`${path}.count`), select: 'name abbr description' },
   { path: `${path}.options.proficiencies.options ${path}.options.proficiencies.group`, select: 'name description', options: { skipPopulation: true } },
   ...featGrantPopulates(`${path}.options.featGrants`),
   ...powerGrantPopulates(`${path}.options.powerGrants`)
 ];
 
-/** What uses at path populate: their amounts' abilities */
-export const featureUsesPopulates = (path: string) => [
-  { path: `${path}.amount.ability ${path}.shortRestRegain.ability`, select: 'name abbr description' }
-];

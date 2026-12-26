@@ -1,5 +1,5 @@
 import { Schema } from 'mongoose';
-import { scalingAmountSchema } from './scalingAmountSchema';
+import { amountAbilityPaths, scalingAmountSchema } from './scalingAmountSchema';
 
 // A FeatGrant (@mod20/types): fixed feats, or a choice of count feats from
 // categories (optionally only some feats). Checked by parseFeatGrants.
@@ -21,5 +21,5 @@ export const featGrantSchema = new Schema(
 export const featGrantPopulates = (path: string) => [
   { path: `${path}.feats`, select: 'name slug', options: { skipPopulation: true } },
   { path: `${path}.categories`, select: 'name slug' },
-  { path: `${path}.count.ability`, select: 'name abbr description' }
+  { path: amountAbilityPaths(`${path}.count`), select: 'name abbr description' }
 ];

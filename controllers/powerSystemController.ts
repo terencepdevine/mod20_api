@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
-import { parsePowerSystemInput, POWER_SYSTEM_DEPENDENTS, StoredPowerSystem } from '../utils/powerSystemInput';
+import { parsePowerSystemInput, POWER_SYSTEM_DEPENDENTS, RESOURCE_TABLE_RECHARGES, StoredPowerSystem } from '../utils/powerSystemInput';
 import { findItemsInUse } from '../utils/systemListRefs';
 import { findSystemId } from '../utils/systemScope';
 import { toSlug } from '../utils/slug';
@@ -47,13 +47,17 @@ const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined
 // GET /power-systems, in display order, with ?search=, ?sort= (order, name), ?limit= and ?page=
 exports.getAllPowerSystems = catchAsync(async (req: Request, res: Response) => {
   const list = parseListQuery(req.query as Record<string, unknown>, ORDERED_LIST);
-  const result = await findList(PowerSystem, { system: await findSystemId(req) }, list, (where) => PowerSystem.find(where));
+  const result = await findList(PowerSystem, { system: await findSystemId(req) }, list, (where) =>
+    PowerSystem.find(where).populate(RESOURCE_TABLE_RECHARGES)
+  );
 
   sendListResult(res, result);
 });
 
 exports.getPowerSystem = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const powerSystem = await PowerSystem.findOne(powerSystemFilter(await findSystemId(req), req.params.powerSystemSlug));
+  const powerSystem = await PowerSystem.findOne(powerSystemFilter(await findSystemId(req), req.params.powerSystemSlug)).populate(
+    RESOURCE_TABLE_RECHARGES
+  );
   if (!powerSystem) return next(notFound());
 
   sendItem(res, powerSystem);
@@ -62,9 +66,10 @@ exports.getPowerSystem = catchAsync(async (req: Request, res: Response, next: Ne
 exports.createPowerSystem = catchAsync(async (req: Request, res: Response) => {
   // The game system always comes from the URL, never the request body
   const system = await findSystem(req);
-  const changes = await parsePowerSystemInput(req.body, system.maxLevel);
+  const changes = await parsePowerSystemInput(req.body, system.id, system.maxLevel);
   await assertNameFree(system.id, changes.name);
   const powerSystem = await PowerSystem.create({ ...changes, system: system.id });
+  await powerSystem.populate(RESOURCE_TABLE_RECHARGES);
 
   sendItem(res, powerSystem, 201);
 });
@@ -78,10 +83,12 @@ exports.updatePowerSystem = catchAsync(async (req: Request, res: Response, next:
   ).lean();
   if (!stored) return next(notFound());
 
-  const changes = await parsePowerSystemInput(req.body, system.maxLevel, stored);
+  const changes = await parsePowerSystemInput(req.body, system.id, system.maxLevel, stored);
   await assertNameFree(system.id, changes.name, stored._id);
 
-  const powerSystem = await PowerSystem.findOneAndUpdate(filter, { $set: changes }, { new: true, runValidators: true });
+  const powerSystem = await PowerSystem.findOneAndUpdate(filter, { $set: changes }, { new: true, runValidators: true }).populate(
+    RESOURCE_TABLE_RECHARGES
+  );
   if (!powerSystem) return next(notFound());
 
   sendItem(res, powerSystem);

@@ -15,7 +15,7 @@ const castingFor = (powerSystem: { id: string; resourceTables: Array<{ id: strin
   startLevel: 1,
   resourceTable: powerSystem.resourceTables[0].id,
   prepared: { type: 'fixed', value: 4 },
-  changePrepared: { when: 'longRest', count: 'any' },
+  changePrepared: { when: 'levelUp', count: 'any' },
   ritual: 'none',
   focus: [],
   book: false

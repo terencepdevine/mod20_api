@@ -11,7 +11,6 @@ import {
   MULTICLASS_ROUNDINGS,
   POWER_SYSTEM_NAME_MAX_LENGTH,
   POWER_SYSTEM_NAME_MIN_LENGTH,
-  RECHARGES,
   RESOURCE_TABLE_KINDS
 } from '../utils/powerSystemInput';
 const setSlug = require('../utils/setSlug');
@@ -144,7 +143,8 @@ const powerSystemSchema = new Schema<PowerSystemDocument>(
           {
             name: { type: String, required: true, trim: true, maxlength: ITEM_NAME_MAX_LENGTH },
             kind: { type: String, required: true, enum: RESOURCE_TABLE_KINDS },
-            recharge: { type: String, required: true, enum: RECHARGES },
+            // A recharges item of the game system (checked by parsePowerSystemInput)
+            recharge: { type: Schema.Types.ObjectId, ref: 'SystemListItem', required: true },
             unit: labelField,
             rows: { type: Schema.Types.Mixed, required: true },
             tierCosts: { type: [Number], default: undefined },

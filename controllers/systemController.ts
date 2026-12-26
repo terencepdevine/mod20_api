@@ -25,6 +25,7 @@ const Power = require('../models/powerModel');
 
 // Utils
 import { seedSystemLists } from '../utils/seedSystemLists';
+import { RECHARGE_LONG_REST, RECHARGE_SHORT_REST } from '../utils/systemListKinds';
 import { seedAbilitiesAndSkills } from '../utils/seedAbilitiesAndSkills';
 import { seedLanguages } from '../utils/seedLanguages';
 import { seedPowerSystems } from '../utils/seedPowerSystems';
@@ -178,8 +179,8 @@ exports.createSystem = catchAsync(async (req: Request, res: Response) => {
     gameplay: { ...gameplay, hitPointAbility: null, abilities: [], skills: [], languages: [], startingLanguages: [] }
   });
 
-  // Seed the system's lists (creature types, sizes, ...) with 5e defaults
-  await seedSystemLists(system._id);
+  // Seed the system's lists (creature types, sizes, recharges, ...) with 5e defaults
+  const lists = await seedSystemLists(system._id);
 
   // Seed the 5e abilities and skills (edited at /systems/:slug/abilities and /skills)
   await seedAbilitiesAndSkills(system._id);
@@ -189,7 +190,12 @@ exports.createSystem = catchAsync(async (req: Request, res: Response) => {
   await seedLanguages(system._id);
 
   // Seed the 5e Spellcasting power system, its tables fitted to the max level
-  await seedPowerSystems(system._id, gameplay.maxLevel);
+  // and restored by the recharges just seeded
+  const recharges = lists.ids.recharges!;
+  await seedPowerSystems(system._id, gameplay.maxLevel, {
+    longRest: recharges.get(RECHARGE_LONG_REST)!,
+    shortRest: recharges.get(RECHARGE_SHORT_REST)!
+  });
 
   // Read it back: seeding wrote abilities, skills and languages straight to the database,
   // and the find hook populates everything the response needs

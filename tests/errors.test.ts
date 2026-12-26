@@ -24,7 +24,7 @@ const castingEntry = async (amounts: Record<string, unknown>) => {
     ability: abilityId(system, 'Intelligence'),
     startLevel: 1,
     resourceTable: sc.resourceTables[0].id,
-    changePrepared: { when: 'longRest', count: 'any' },
+    changePrepared: { when: 'levelUp', count: 'any' },
     ritual: 'none',
     focus: [],
     book: false,

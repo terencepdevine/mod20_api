@@ -1,10 +1,10 @@
 import { Types } from 'mongoose';
-import { DownloadableFileType, PowerCastingInput, ProficiencyGrantInput } from '@mod20/types';
+import { DownloadableFileType, ProficiencyGrantInput, RoleColumnFormat } from '@mod20/types';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
-import { parseCasting } from './castingInput';
+import { parseCasting, StoredCastingEntry } from './castingInput';
 
 import { FieldErrors } from './fieldErrors';
 
@@ -21,7 +21,7 @@ export interface SubroleSaveData {
   images?: OrderedImage[];
   backgroundImageId?: string | null;
   characterSheets?: DownloadableFileType[];
-  casting?: PowerCastingInput[];
+  casting?: StoredCastingEntry[];
 }
 
 export interface ParseSubroleOptions {
@@ -29,7 +29,7 @@ export interface ParseSubroleOptions {
   partial: boolean;
   // The parent role: its columns are what column amounts count, and
   // casting starts no earlier than its subroleLevel
-  role: { columns: Array<{ _id: Types.ObjectId }>; subroleLevel: number };
+  role: { columns: Array<{ _id: Types.ObjectId; name: string; format: RoleColumnFormat }>; subroleLevel: number };
   maxLevel: number; // The system's
 }
 
@@ -89,7 +89,7 @@ export const parseSubroleInput = async (
     await problems.check('casting', async () => {
       data.casting = await parseCasting(input.casting, {
         systemId,
-        columnIds: role.columns.map((column) => column._id.toString()),
+        columns: role.columns.map((column) => ({ id: column._id.toString(), name: column.name, format: column.format })),
         label: 'Subrole',
         maxLevel,
         minLevel: role.subroleLevel

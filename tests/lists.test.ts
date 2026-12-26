@@ -135,7 +135,7 @@ describe('summaries', () => {
             startLevel: 1,
             resourceTable: sc.resourceTables[0].id,
             prepared: { type: 'fixed', value: 4 },
-            changePrepared: { when: 'longRest', count: 'any' },
+            changePrepared: { when: 'levelUp', count: 'any' },
             ritual: 'none',
             focus: [],
             book: false
