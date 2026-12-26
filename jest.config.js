@@ -10,8 +10,13 @@ module.exports = {
   testMatch: ['**/*.test.ts'],
   transform: {
     // Type errors are checked by `npm run typecheck`, so tests compile fast
-    '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/tests/tsconfig.jest.json' }]
+    '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/tests/tsconfig.jest.json' }],
+    // ES-module-only packages (below), compiled to CommonJS for Jest's own
+    // loader. Node 22 loads them itself (require of ES modules).
+    '^.+\\.js$': ['ts-jest', { tsconfig: { allowJs: true, isolatedModules: true, module: 'commonjs' } }]
   },
+  // sanitize-html's HTML parser and its parts ship only as ES modules
+  transformIgnorePatterns: ['/node_modules/(?!(htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities)/)'],
   moduleNameMapper: {
     '^@mod20/types(.*)$': '<rootDir>/../mod20_types$1'
   },
