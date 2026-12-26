@@ -4,22 +4,17 @@ import {
   FeatureType,
   ProficiencyGrant,
   ScalingAmount,
-  TraitRecharge,
   WeaponKind
 } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
-import { scalingAmountSchema } from './schemas/scalingAmountSchema';
+import { amountAbilityPaths, scalingAmountSchema } from './schemas/scalingAmountSchema';
+import { featureUsesPopulates, featureUsesSchema } from './schemas/featureUsesSchema';
 import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
 import { MAX_FEAT_GRANTS } from '../utils/featGrants';
 import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchema';
 import { MAX_POWER_GRANTS, StoredPowerGrant } from '../utils/powerGrants';
 import { MAX_FEATURE_CHOICES } from '../utils/featureInput';
-import {
-  featureChoicePopulates,
-  featureChoiceSchema,
-  featureUsesPopulates,
-  featureUsesSchema
-} from './schemas/featureChoiceSchema';
+import { featureChoicePopulates, featureChoiceSchema } from './schemas/featureChoiceSchema';
 
 const FEATURE_ENTITY_TYPES: FeatureEntityType[] = ['Role', 'Subrole', 'Race', 'Feat', 'Background'];
 // Owners whose features are gained at a level
@@ -51,8 +46,8 @@ export interface FeatureDocument
   system: Types.ObjectId;
   uses?: {
     amount: ScalingAmount<Types.ObjectId>;
-    recharge: TraitRecharge;
-    shortRestRegain?: ScalingAmount<Types.ObjectId>;
+    recharge: Types.ObjectId; // A recharges item
+    partialRegain?: { recharge: Types.ObjectId; amount: ScalingAmount<Types.ObjectId> };
   };
   proficiencies: ProficiencyGrant<Types.ObjectId>[];
   improves?: Types.ObjectId;
@@ -203,7 +198,7 @@ addProficiencyGrants(featureSchema, 'proficiencies');
 // Populated shape must match FeatureType in @mod20/types
 featureSchema.pre(/^find/, function (this: any, next: () => void) {
   if (this.options.skipPopulation) return next();
-  this.populate({ path: 'weaponMastery.count.ability', select: 'name abbr description' })
+  this.populate({ path: amountAbilityPaths('weaponMastery.count'), select: 'name abbr description' })
     // Skills or list items, by each grant's category, and tool groups
     .populate({ path: 'proficiencies.options proficiencies.group weaponMastery.categories', select: 'name description' });
   for (const options of [

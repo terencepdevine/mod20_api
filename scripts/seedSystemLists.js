@@ -31,7 +31,7 @@ async function seedAllSystemLists() {
     for (const system of systems) {
       if (apply) {
         const seeded = await seedSystemLists(system._id);
-        console.log(`System "${system.name}": seeded ${seeded.length ? seeded.join(', ') : 'nothing (all lists already have items)'}`);
+        console.log(`System "${system.name}": seeded ${seeded.kinds.length ? seeded.kinds.join(', ') : 'nothing (all lists already have items)'}`);
       } else {
         const missing = [];
         for (const kind of SYSTEM_LIST_KINDS) {

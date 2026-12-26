@@ -5,12 +5,11 @@ import {
   FeatureWeaponMasteryInput,
   ProficiencyGrantInput,
   ScalingAmountInput,
-  TraitRecharge,
   WeaponKind
 } from '@mod20/types';
 import { parseRichText } from './richText';
 import { parseProficiencyGrants } from './proficiencyGrants';
-import { parseScalingAmount } from './scalingAmount';
+import { parseScalingAmount, AmountColumn } from './scalingAmount';
 import { assertSystemListItems } from './systemListRefs';
 import { parseFeatGrants } from './featGrants';
 import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
@@ -19,7 +18,6 @@ import { atField } from './fieldErrors';
 
 const AppError = require('./appError');
 
-export const RECHARGES: TraitRecharge[] = ['shortRest', 'longRest'];
 export const MAX_FEATURE_CHOICES = 5;
 export const MAX_CHOICE_OPTIONS = 60;
 export const CHOICE_NAME_MAX_LENGTH = 80;
@@ -98,43 +96,53 @@ export interface FeatureOwnerContext {
   // level for a subrole
   minLevel: number;
   // Ids of the owning role's class table columns (column amounts)
-  columnIds: string[];
+  columns: AmountColumn[];
 }
 
+/** Throws a 400 at field unless id is an item of the system's recharges list */
+export const assertRecharge = async (systemId: Types.ObjectId, id: unknown, field: string): Promise<string> => {
+  const SystemListItem = require('../models/systemListItemModel');
+  const valid = typeof id === 'string' && isHexId(id) && (await SystemListItem.exists({ _id: id, system: systemId, kind: 'recharges' }));
+  if (!valid) throw new AppError(`${field} must be one of this system's recharges`, 400, field);
+  return id as string;
+};
+
 /**
- * Validates a feature's uses: an amount, a recharge, and for long rest
- * features an optional short rest regain. Amounts are ScalingAmounts of the
- * owner's system and columns.
- */
-/**
- * Validates FeatureUses: an amount, a recharge, and (long rest only) uses
- * regained on a short rest. Also used by power grants' casting.
+ * Validates FeatureUses: an amount restored by a recharge (an item of the
+ * system's recharges list), and optionally some uses restored by another
+ * recharge (partialRegain: Rage regains 1 on a Short Rest). Amounts are
+ * ScalingAmounts of the owner's system and columns. Also used by power
+ * grants' casting.
  */
 export const parseFeatureUses = async (
   raw: unknown,
-  { systemId, columnIds }: Pick<FeatureOwnerContext, 'systemId' | 'columnIds'>
-) => {
+  { systemId, columns }: Pick<FeatureOwnerContext, 'systemId' | 'columns'>
+): Promise<FeatureUsesInput> => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new AppError('uses must be { amount, recharge, shortRestRegain? } or null', 400);
+    throw new AppError('uses must be { amount, recharge, partialRegain? } or null', 400);
   }
-  const { amount, recharge, shortRestRegain } = raw as Record<string, unknown>;
-  if (!RECHARGES.includes(recharge as TraitRecharge)) {
-    throw new AppError(`uses.recharge must be one of ${RECHARGES.join(', ')}`, 400);
-  }
-
+  const { amount, recharge, partialRegain } = raw as Record<string, unknown>;
   const uses: FeatureUsesInput = {
-    amount: await parseScalingAmount(amount, { systemId, columnIds, label: 'uses.amount' }),
-    recharge: recharge as TraitRecharge
+    amount: await parseScalingAmount(amount, { systemId, columns, label: 'uses.amount' }),
+    recharge: await assertRecharge(systemId, recharge, 'uses.recharge')
   };
-  if (shortRestRegain !== undefined && shortRestRegain !== null) {
-    if (recharge !== 'longRest') {
-      throw new AppError('uses.shortRestRegain is only for features that recharge on a long rest', 400);
+  if (partialRegain !== undefined && partialRegain !== null) {
+    if (typeof partialRegain !== 'object' || Array.isArray(partialRegain)) {
+      throw new AppError('uses.partialRegain must be { recharge, amount } or null', 400, 'uses.partialRegain');
     }
-    uses.shortRestRegain = await parseScalingAmount(shortRestRegain, {
-      systemId,
-      columnIds,
-      label: 'uses.shortRestRegain'
-    });
+    const regain = partialRegain as Record<string, unknown>;
+    const regainRecharge = await assertRecharge(systemId, regain.recharge, 'uses.partialRegain.recharge');
+    if (regainRecharge === uses.recharge) {
+      throw new AppError(
+        'uses.partialRegain needs a different recharge from uses.recharge, which already restores every use',
+        400,
+        'uses.partialRegain.recharge'
+      );
+    }
+    uses.partialRegain = {
+      recharge: regainRecharge,
+      amount: await parseScalingAmount(regain.amount, { systemId, columns, label: 'uses.partialRegain.amount' })
+    };
   }
   return uses;
 };
@@ -168,7 +176,7 @@ const assertDistinct = (names: string[], message: (name: string) => string) => {
 const CHOICE_OPTION_FIELDS = ['id', 'name', 'description', 'minLevel', 'prerequisite', 'proficiencies', 'featGrants', 'powerGrants'];
 
 /** What a choice's options are checked against: the owner's system, levels and columns */
-export type ChoiceContext = Pick<FeatureOwnerContext, 'systemId' | 'maxLevel' | 'columnIds'>;
+export type ChoiceContext = Pick<FeatureOwnerContext, 'systemId' | 'maxLevel' | 'columns'>;
 
 /**
  * Validates choices (FeatureChoiceInput) of a feature or a race trait: at
@@ -261,9 +269,9 @@ const parseChoiceOption = async (option: unknown, position: string, context: Cho
 
   // What picking it grants, as on the owner itself
   const proficiencies = await atField('proficiencies', () => parseProficiencyGrants(fields.proficiencies, context.systemId, optionLabel));
-  const featGrants = await atField('featGrants', () => parseFeatGrants(fields.featGrants, context.systemId, optionLabel, context.columnIds));
+  const featGrants = await atField('featGrants', () => parseFeatGrants(fields.featGrants, context.systemId, optionLabel, context.columns));
   const powerGrants = await atField('powerGrants', () =>
-    parsePowerGrants(fields.powerGrants, { systemId: context.systemId, columnIds: context.columnIds, label: optionLabel, maxLevel: context.maxLevel })
+    parsePowerGrants(fields.powerGrants, { systemId: context.systemId, columns: context.columns, label: optionLabel, maxLevel: context.maxLevel })
   );
 
   return {
@@ -285,7 +293,7 @@ const parseChoiceOption = async (option: unknown, position: string, context: Cho
  */
 export const parseFeatureWeaponMastery = async (
   raw: unknown,
-  { systemId, columnIds }: FeatureOwnerContext
+  { systemId, columns }: FeatureOwnerContext
 ): Promise<FeatureWeaponMasteryInput> => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AppError('weaponMastery must be { count, categories, kind? } or null', 400);
@@ -300,7 +308,7 @@ export const parseFeatureWeaponMastery = async (
   }
 
   return {
-    count: await parseScalingAmount(count, { systemId, columnIds, label: 'weaponMastery.count' }),
+    count: await parseScalingAmount(count, { systemId, columns, label: 'weaponMastery.count' }),
     categories: categories as string[],
     ...(kind !== undefined && { kind: kind as WeaponKind })
   };
@@ -375,14 +383,14 @@ export const parseFeatureInput = async (
 
   // Feats the feature grants; column counts use the owner's columns
   if (input.featGrants !== undefined) {
-    changes.$set.featGrants = await parseFeatGrants(input.featGrants, context.systemId, 'Feature', context.columnIds);
+    changes.$set.featGrants = await parseFeatGrants(input.featGrants, context.systemId, 'Feature', context.columns);
   }
 
   // Domain Spells, Magic Initiate: fixed powers or a choice
   if (input.powerGrants !== undefined) {
     changes.$set.powerGrants = await parsePowerGrants(input.powerGrants, {
       systemId: context.systemId,
-      columnIds: context.columnIds,
+      columns: context.columns,
       label: 'Feature',
       maxLevel: context.maxLevel
     });

@@ -1,11 +1,7 @@
 import mongoose, { Schema, Types } from 'mongoose';
 import { ProficiencyGrant, RaceFields, RaceLineageLevel, RaceSenseLink, RaceTraitLink } from '@mod20/types';
-import {
-  featureChoicePopulates,
-  featureChoiceSchema,
-  featureUsesPopulates,
-  featureUsesSchema
-} from './schemas/featureChoiceSchema';
+import { featureChoicePopulates, featureChoiceSchema } from './schemas/featureChoiceSchema';
+import { featureUsesPopulates, featureUsesSchema } from './schemas/featureUsesSchema';
 import { featGrantPopulates, featGrantSchema } from './schemas/featGrantSchema';
 import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchema';
 import { StoredPowerGrant } from '../utils/powerGrants';

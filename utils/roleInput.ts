@@ -1,13 +1,14 @@
 import { Types } from 'mongoose';
-import { DownloadableFileType, PowerCastingInput, PrimaryAbilityMode, ProficiencyGrantInput, RoleHitDie } from '@mod20/types';
+import { DownloadableFileType, PrimaryAbilityMode, ProficiencyGrantInput, RoleHitDie } from '@mod20/types';
 import { parseProficiencyGrants } from './proficiencyGrants';
 import { OrderedImage, parseCharacterSheets, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
 import { parseRoleColumns, RoleColumnSaveData } from './roleColumns';
 import { findColumnReferences } from './columnReferences';
+import { AmountColumn, NUMERIC_COLUMN_FORMATS } from './scalingAmount';
 import { parseStartingEquipment, StartingEquipmentSaveData } from './startingEquipment';
-import { parseCasting } from './castingInput';
+import { parseCasting, StoredCastingEntry } from './castingInput';
 import { atField, FieldErrors } from './fieldErrors';
 import { assignTempKeys, resolveTempKey, TempKeys } from './tempKeys';
 import { isHexId } from './objectId';
@@ -48,7 +49,7 @@ export interface RoleSaveData {
   characterSheets?: DownloadableFileType[];
   // null removes it
   startingEquipment?: StartingEquipmentSaveData | null;
-  casting?: PowerCastingInput[];
+  casting?: StoredCastingEntry[];
 }
 
 interface ParseRoleOptions {
@@ -63,7 +64,7 @@ interface ParseRoleOptions {
   // Its starting equipment options are the ones a request can keep by id.
   stored?: {
     id: Types.ObjectId;
-    columns: Array<{ id: string; name: string }>;
+    columns: AmountColumn[];
     startingEquipmentOptionIds: string[];
   };
 }
@@ -86,6 +87,29 @@ const assertRemovedColumnsUnused = async (
     ({ column, usedBy, names }) => `"${columnName(column)}" is used by ${usedBy}: ${names.join(', ')}`
   );
   throw new AppError(`Can't remove columns that are in use. ${messages.join('. ')}.`, 400);
+};
+
+/**
+ * Throws a 400 naming what uses them if a kept column that amounts count
+ * changes to a format that doesn't hold numbers (dice or text)
+ */
+const assertCountedColumnsStayNumeric = async (
+  stored: NonNullable<ParseRoleOptions['stored']>,
+  columns: RoleColumnSaveData[]
+): Promise<void> => {
+  const changed = columns.filter((column) => {
+    const before = column._id && stored.columns.find((entry) => entry.id === column._id!.toString());
+    return before && NUMERIC_COLUMN_FORMATS.includes(before.format) && !NUMERIC_COLUMN_FORMATS.includes(column.format);
+  });
+  const usages = await findColumnReferences(stored.id, changed.map((column) => column._id!.toString()));
+  if (!usages.length) return;
+
+  const column = changed.find((entry) => entry._id!.toString() === usages[0].column)!;
+  const users = usages.filter((usage) => usage.column === usages[0].column).map(({ usedBy, names }) => `${usedBy}: ${names.join(', ')}`);
+  throw new AppError(
+    `The ${column.name} column can't hold ${column.format} while amounts count it. It is counted by ${users.join('; ')}.`,
+    400
+  );
 };
 
 const isId = (value: unknown): value is string =>
@@ -143,10 +167,17 @@ const resolveCastingColumnKeys = (raw: unknown, keys: TempKeys): unknown => {
   return raw.map((entry, index) => {
     if (typeof entry !== 'object' || entry === null) return entry;
     const resolved: Record<string, unknown> = { ...entry };
+    // An amount's own column and its plus's
+    const resolveColumn = (amount: { type?: unknown; column?: unknown }, at: string) =>
+      amount.type === 'column' ? { ...amount, column: atField(at, () => resolveTempKey(amount.column, keys, 'column')) } : amount;
     for (const field of ['tierZero', 'prepared']) {
-      const amount = resolved[field] as { type?: unknown; column?: unknown } | undefined;
-      if (amount?.type !== 'column') continue;
-      resolved[field] = { ...amount, column: atField(`${index}.${field}`, () => resolveTempKey(amount.column, keys, 'column')) };
+      const amount = resolved[field] as { type?: unknown; column?: unknown; plus?: { type?: unknown; column?: unknown } } | undefined;
+      if (typeof amount !== 'object' || amount === null) continue;
+      const own = resolveColumn(amount, `${index}.${field}`);
+      resolved[field] =
+        typeof amount.plus === 'object' && amount.plus !== null
+          ? { ...own, plus: resolveColumn(amount.plus, `${index}.${field}.plus`) }
+          : own;
     }
     return resolved;
   });
@@ -262,6 +293,7 @@ export const parseRoleInput = async (
       const storedIds = stored?.columns.map((column) => column.id) ?? [];
       data.columns = parseRoleColumns(input.columns, maxLevel, storedIds, distanceUnit, columnKeys);
       if (stored) await assertRemovedColumnsUnused(stored, data.columns);
+      if (stored) await assertCountedColumnsStayNumeric(stored, data.columns);
     });
   }
 
@@ -300,11 +332,13 @@ export const parseRoleInput = async (
   // this request (new ones by key) when it sends columns, else the stored ones.
   if (has('casting')) {
     await problems.check('casting', async () => {
-      const columnIds = data.columns
-        ? data.columns.filter((column) => column._id).map((column) => column._id!.toString())
-        : (stored?.columns.map((column) => column.id) ?? []);
+      const columns: AmountColumn[] = data.columns
+        ? data.columns
+            .filter((column) => column._id)
+            .map((column) => ({ id: column._id!.toString(), name: column.name, format: column.format }))
+        : (stored?.columns ?? []);
       const casting = resolveCastingColumnKeys(input.casting, columnKeys);
-      data.casting = await parseCasting(casting, { systemId, columnIds, label: 'Role', maxLevel });
+      data.casting = await parseCasting(casting, { systemId, columns, label: 'Role', maxLevel });
     });
   }
 

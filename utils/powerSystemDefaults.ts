@@ -15,7 +15,7 @@ import { fitToLevels } from './systemGameplay';
 export type StoredResourceTable = {
   _id: Types.ObjectId;
   name: string;
-  recharge: 'shortRest' | 'longRest';
+  recharge: Types.ObjectId; // A recharges item
   multiclass: ResourceTableMulticlass | null;
 } & (
   | { kind: 'slots'; rows: number[][] }
@@ -164,8 +164,18 @@ const PACT_MAGIC: SingleTierRow[] = Array.from({ length: 20 }, (_, index) => {
 });
 
 /**
+ * The ids of the recharges a new game system was just seeded with, for the
+ * 5e tables: slots come back on a Long Rest, Pact Magic on a Short Rest
+ */
+export interface SeededRecharges {
+  longRest: Types.ObjectId;
+  shortRest: Types.ObjectId;
+}
+
+/**
  * The 5e resource tables (SRD 5.2), rows for levels 1 to 20. Full, Half and
  * Third Caster count toward multiclassing; Pact Magic is kept separate.
+ * recharge names which of the seeded recharges restores them.
  */
 export const FIVE_E_RESOURCE_TABLES = [
   {
@@ -215,12 +225,12 @@ export const fitTableToLevels = (table: StoredResourceTable, maxLevel: number): 
 /**
  * The 5e Spellcasting power system (2024 rules, SRD 5.2) with new ids and
  * rows fitted to maxLevel (past level 20 each table repeats its level 20
- * row). Every new game system starts with it; scripts/migratePowerSystems.js
- * gives it to existing ones.
+ * row). Every new game system starts with it, its tables restored by the
+ * recharges the system was just seeded with.
  */
-export const fiveEPowerSystem = (maxLevel: number) => {
+export const fiveEPowerSystem = (maxLevel: number, recharges: SeededRecharges) => {
   const resourceTables: StoredResourceTable[] = FIVE_E_RESOURCE_TABLES.map((table) => {
-    const stored = { ...table, _id: new Types.ObjectId() } as StoredResourceTable;
+    const stored = { ...table, recharge: recharges[table.recharge], _id: new Types.ObjectId() } as StoredResourceTable;
     const fitted = fitTableToLevels(stored, maxLevel);
     return fitted.kind === 'slots'
       ? { ...fitted, rows: fitted.rows.map((row) => fitTierWidth(row, DEFAULT_MAX_TIER)) }

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
+import { RoleColumnFormat } from '@mod20/types';
 import { findSystemId, systemSlugFilter as roleFilter } from '../utils/systemScope';
 import { parseRoleInput } from '../utils/roleInput';
 import { assertNoSharedPowerSystems } from '../utils/castingInput';
@@ -155,7 +156,7 @@ exports.updateRole = catchAsync(
     const filter = { slug: req.params.sectionSlug, system: system._id };
     const stored: {
       _id: Types.ObjectId;
-      columns: Array<{ _id: Types.ObjectId; name: string }>;
+      columns: Array<{ _id: Types.ObjectId; name: string; format: RoleColumnFormat }>;
       startingEquipment?: { options: Array<{ _id: Types.ObjectId }> };
     } | null = await Role.findOne(filter, 'columns startingEquipment.options._id', { skipPopulation: true }).lean();
     if (!stored) return next(new AppError('No Role found with that slug', 404));
@@ -166,7 +167,7 @@ exports.updateRole = catchAsync(
       distanceUnit: system.gameplay.units.distance.abbreviation,
       stored: {
         id: stored._id,
-        columns: stored.columns.map((column) => ({ id: column._id.toString(), name: column.name })),
+        columns: stored.columns.map((column) => ({ id: column._id.toString(), name: column.name, format: column.format })),
         startingEquipmentOptionIds: stored.startingEquipment?.options.map((option) => option._id.toString()) ?? []
       }
     });

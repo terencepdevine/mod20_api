@@ -13,6 +13,7 @@ import { parseFeatGrants } from './featGrants';
 import { parsePowerGrants } from './powerGrants';
 import { parseRichText } from './richText';
 import { findMovementProblem } from './raceMovement';
+import { AmountColumn } from './scalingAmount';
 import { isHexId } from './objectId';
 
 const Race = require('../models/raceModel');
@@ -155,7 +156,7 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
                       powerGrants: await atField('powerGrants', () =>
                         parsePowerGrants(powerGrants, {
                           systemId,
-                          columnIds: [],
+                          columns: [],
                           label: `"${optionName}" level ${level}`,
                           maxLevel,
                           castingAbilities: abilityIds
@@ -225,7 +226,7 @@ const parseRaceTraits = async (raw: unknown, systemId: Types.ObjectId) => {
 
   const maxLevel = await findMaxLevel(systemId);
   // A race has no class table: no amount counts a column
-  const context = { systemId, maxLevel, columnIds: [] as string[] };
+  const context = { systemId, maxLevel, columns: [] as AmountColumn[] };
 
   const links = [];
   for (const [index, link] of raw.entries()) {

@@ -57,6 +57,10 @@ const LIGHT_ARMOR = 'Light Armor';
 const MEDIUM_ARMOR = 'Medium Armor';
 const HEAVY_ARMOR = 'Heavy Armor';
 const SHIELD = 'Shield';
+// The seeded recharges, named so a new system's 5e resource tables can point
+// at them as they are seeded. Nothing looks them up by name afterwards.
+export const RECHARGE_SHORT_REST = 'Short Rest';
+export const RECHARGE_LONG_REST = 'Long Rest';
 
 /**
  * Kinds whose list can mark one item as the default. Movement types: the
@@ -509,6 +513,21 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
       measurements: ['length', 'width']
     },
     { name: 'Sphere', description: '<p>Extends outward from its origin point; it has a radius.</p>', measurements: ['radius'] }
+  ],
+  // What restores uses: of features and traits, granted powers and resource
+  // tables, and when casters change their prepared powers (2024). Systems can
+  // rename these and add their own ("Dawn", "Scene").
+  recharges: [
+    {
+      name: RECHARGE_SHORT_REST,
+      description:
+        '<p>A 1-hour period of downtime, doing nothing more strenuous than reading, talking, eating or standing watch. When it ends, you can spend Hit Point Dice to regain Hit Points.</p>'
+    },
+    {
+      name: RECHARGE_LONG_REST,
+      description:
+        '<p>At least 8 hours of downtime: at least 6 hours of sleep and no more than 2 hours of light activity. When it ends, you regain all lost Hit Points and spent Hit Point Dice, and your Exhaustion level decreases by 1. You must wait 16 hours before starting another.</p>'
+    }
   ]
 };
 

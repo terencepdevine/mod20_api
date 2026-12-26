@@ -1,6 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { SystemListKind } from '@mod20/types';
 import { powerGrantReferences } from './powerGrantRefs';
+import { amountPaths } from './scalingAmount';
 import { isHexId } from './objectId';
 
 const SystemListItem = require('../models/systemListItemModel');
@@ -168,8 +169,26 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     { modelName: 'Power', path: 'castingTime.unit', usedBy: 'powers (casting time)' },
     { modelName: 'Power', path: 'duration.unit', usedBy: 'powers (duration)' }
   ],
-  'area-shapes': [{ modelName: 'Power', path: 'area.shape', usedBy: 'powers (area)' }]
+  'area-shapes': [{ modelName: 'Power', path: 'area.shape', usedBy: 'powers (area)' }],
+  // Uses (and their partial regains), resource tables and prepared changes
+  recharges: [
+    { modelName: 'Feature', path: 'uses.recharge', usedBy: 'features (uses)' },
+    { modelName: 'Feature', path: 'uses.partialRegain.recharge', usedBy: 'features (partial regain)' },
+    { modelName: 'Race', path: 'traits.uses.recharge', usedBy: 'race traits (uses)' },
+    { modelName: 'Race', path: 'traits.uses.partialRegain.recharge', usedBy: 'race traits (partial regain)' },
+    ...powerGrantReferences('casting.uses.recharge'),
+    ...powerGrantReferences('casting.uses.partialRegain.recharge'),
+    { modelName: 'PowerSystem', path: 'resourceTables.recharge', usedBy: 'power systems (resource tables)' },
+    { modelName: 'Role', path: 'casting.changePrepared.recharge', usedBy: 'roles (changing prepared powers)' },
+    { modelName: 'Subrole', path: 'casting.changePrepared.recharge', usedBy: 'subroles (changing prepared powers)' }
+  ]
 };
+
+// References to the ability of an amount at path and of its plus
+const amountAbilityReferences = (modelName: string, path: string, usedBy: string): ItemReference[] =>
+  amountPaths(path).map((amountPath) => ({ modelName, path: `${amountPath}.ability`, usedBy }));
+const powerGrantAmountAbilities = (path: string): ItemReference[] =>
+  amountPaths(path).flatMap((amountPath) => powerGrantReferences(`${amountPath}.ability`));
 
 /**
  * Every field that stores a Language id. Saving a system's languages, or
@@ -213,15 +232,15 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Role', path: 'savingThrows', usedBy: 'roles (saving throws)' },
   { modelName: 'Role', path: 'multiclass.prerequisites.abilities', usedBy: 'roles (multiclass prerequisites)' },
   // Ability modifier amounts (ScalingAmount)
-  { modelName: 'Feature', path: 'uses.amount.ability', usedBy: 'features (uses)' },
-  { modelName: 'Feature', path: 'uses.shortRestRegain.ability', usedBy: 'features (short rest regain)' },
-  { modelName: 'Feature', path: 'choices.count.ability', usedBy: 'features (choice counts)' },
-  { modelName: 'Feature', path: 'weaponMastery.count.ability', usedBy: 'features (weapon mastery)' },
-  ...featGrantReferences('count.ability'),
+  ...amountAbilityReferences('Feature', 'uses.amount', 'features (uses)'),
+  ...amountAbilityReferences('Feature', 'uses.partialRegain.amount', 'features (partial regain)'),
+  ...amountAbilityReferences('Feature', 'choices.count', 'features (choice counts)'),
+  ...amountAbilityReferences('Feature', 'weaponMastery.count', 'features (weapon mastery)'),
+  ...amountPaths('count').flatMap((path) => featGrantReferences(`${path}.ability`)),
   // Race traits: uses and choice counts (a feature's), lineages: casting abilities
-  { modelName: 'Race', path: 'traits.uses.amount.ability', usedBy: 'race traits (uses)' },
-  { modelName: 'Race', path: 'traits.uses.shortRestRegain.ability', usedBy: 'race traits (short rest regain)' },
-  { modelName: 'Race', path: 'traits.choices.count.ability', usedBy: 'race traits (choice counts)' },
+  ...amountAbilityReferences('Race', 'traits.uses.amount', 'race traits (uses)'),
+  ...amountAbilityReferences('Race', 'traits.uses.partialRegain.amount', 'race traits (partial regain)'),
+  ...amountAbilityReferences('Race', 'traits.choices.count', 'race traits (choice counts)'),
   { modelName: 'Race', path: 'lineages.castingAbilities', usedBy: 'race lineages (casting abilities)' },
   { modelName: 'Skill', path: 'relatedAbility', usedBy: 'skills' },
   { modelName: 'Feat', path: 'abilityScoreIncrease.abilities', usedBy: 'feats (ability score increases)' },
@@ -231,17 +250,17 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
   // Casting abilities, and ability modifier amounts of tier 0 and prepared counts
   { modelName: 'Role', path: 'casting.ability', usedBy: 'roles (casting)' },
-  { modelName: 'Role', path: 'casting.tierZero.ability', usedBy: 'roles (casting)' },
-  { modelName: 'Role', path: 'casting.prepared.ability', usedBy: 'roles (casting)' },
+  ...amountAbilityReferences('Role', 'casting.tierZero', 'roles (casting)'),
+  ...amountAbilityReferences('Role', 'casting.prepared', 'roles (casting)'),
   { modelName: 'Subrole', path: 'casting.ability', usedBy: 'subroles (casting)' },
-  { modelName: 'Subrole', path: 'casting.tierZero.ability', usedBy: 'subroles (casting)' },
-  { modelName: 'Subrole', path: 'casting.prepared.ability', usedBy: 'subroles (casting)' },
+  ...amountAbilityReferences('Subrole', 'casting.tierZero', 'subroles (casting)'),
+  ...amountAbilityReferences('Subrole', 'casting.prepared', 'subroles (casting)'),
   { modelName: 'Power', path: 'savingThrow', usedBy: 'powers (saving throws)' },
   // Power grants: choice counts and their own casting
-  ...powerGrantReferences('count.ability'),
+  ...powerGrantAmountAbilities('count'),
   ...powerGrantReferences('casting.ability'),
-  ...powerGrantReferences('casting.uses.amount.ability'),
-  ...powerGrantReferences('casting.uses.shortRestRegain.ability')
+  ...powerGrantAmountAbilities('casting.uses.amount'),
+  ...powerGrantAmountAbilities('casting.uses.partialRegain.amount')
 ];
 
 /**

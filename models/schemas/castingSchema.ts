@@ -1,15 +1,21 @@
 import { Schema } from 'mongoose';
-import { scalingAmountSchema } from './scalingAmountSchema';
-import { CASTING_CHANGE_WHEN, CASTING_RITUALS } from '../../utils/castingInput';
+import { amountAbilityPaths, scalingAmountSchema } from './scalingAmountSchema';
+import { CASTING_RITUALS } from '../../utils/castingInput';
 
 type Doc = Record<string, unknown>;
 
 /**
- * One populated casting entry as JSON: the resource table (a subdocument of
- * the power system, so not populatable by id) becomes { id, name, kind },
- * found among the populated power system's tables, which are then left out.
+ * One casting entry as JSON. changePrepared is stored as { recharge?, count }
+ * and read as { when, count }: the populated recharge, or "levelUp" without
+ * one. The resource table (a subdocument of the power system, so not
+ * populatable by id) becomes { id, name, kind }, found among the populated
+ * power system's tables, which are then left out.
  */
-const toCastingJSON = (_doc: unknown, ret: Doc): Doc => {
+const toCastingJSON = (_doc: unknown, stored: Doc): Doc => {
+  const change = stored.changePrepared as Doc | undefined;
+  const ret: Doc = change
+    ? { ...stored, changePrepared: { when: change.recharge ?? 'levelUp', count: change.count } }
+    : stored;
   const powerSystem = ret.powerSystem as Doc | undefined;
   if (!powerSystem || typeof powerSystem !== 'object' || !Array.isArray(powerSystem.resourceTables)) return ret;
   const { resourceTables, ...summary } = powerSystem;
@@ -35,7 +41,11 @@ export const castingSchema = new Schema(
     prepared: { type: scalingAmountSchema, required: true },
     changePrepared: {
       type: new Schema(
-        { when: { type: String, required: true, enum: CASTING_CHANGE_WHEN }, count: { type: Schema.Types.Mixed, required: true } },
+        {
+          // A recharges item; none means on gaining a level
+          recharge: { type: Schema.Types.ObjectId, ref: 'SystemListItem' },
+          count: { type: Schema.Types.Mixed, required: true }
+        },
         { _id: false }
       ),
       required: true
@@ -59,6 +69,7 @@ export const castingPopulates = (path: string) => [
     path: `${path}.powerSystem`,
     select: 'name slug labels rules resourceTables._id resourceTables.name resourceTables.kind'
   },
-  { path: `${path}.ability ${path}.tierZero.ability ${path}.prepared.ability`, select: 'name abbr description' },
+  { path: `${path}.ability ${amountAbilityPaths(`${path}.tierZero`, `${path}.prepared`)}`, select: 'name abbr description' },
+  { path: `${path}.changePrepared.recharge`, select: 'name slug', options: { skipPopulation: true } },
   { path: `${path}.focus`, select: 'name description' }
 ];

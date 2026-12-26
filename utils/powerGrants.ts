@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { PowerGrantCasting, PowerGrantFilter, PowerGrantInput } from '@mod20/types';
-import { parseScalingAmount } from './scalingAmount';
+import { parseScalingAmount, AmountColumn } from './scalingAmount';
 import { parseFeatureUses } from './featureInput';
 import { isHexId } from './objectId';
 
@@ -13,7 +13,7 @@ export interface ParsePowerGrantsOptions {
   systemId: Types.ObjectId;
   // The owning role's class table columns: column amounts can count them
   // (none for feats, backgrounds and races)
-  columnIds: string[];
+  columns: AmountColumn[];
   label: string; // Prefixes messages: 'Feature "Domain Spells"', "Trait 2"
   maxLevel: number; // The system's: minLevel is at most this
   // A race lineage's casting abilities: when set, a grant's casting ability
@@ -26,7 +26,7 @@ export interface ParsePowerGrantsOptions {
  * picks) is stored as abilityChoice, since a stored ability must be an id to
  * populate. Responses read it back as ability: "choice".
  */
-type StoredCasting = Omit<PowerGrantCasting<string>, 'ability'> & { ability?: string; abilityChoice?: true };
+type StoredCasting = Omit<PowerGrantCasting<string, string>, 'ability'> & { ability?: string; abilityChoice?: true };
 // Distributes over fixed and choice grants
 type WithStoredCasting<T> = T extends unknown ? Omit<T, 'casting'> & { casting?: StoredCasting } : never;
 export type StoredPowerGrant = WithStoredCasting<PowerGrantInput>;
@@ -54,12 +54,12 @@ const idList = (value: unknown, label: string): string[] => {
   return value;
 };
 
-const parseCasting = async (raw: unknown, { systemId, columnIds, castingAbilities = [] }: ParsePowerGrantsOptions, label: string) => {
+const parseCasting = async (raw: unknown, { systemId, columns, castingAbilities = [] }: ParsePowerGrantsOptions, label: string) => {
   const input = asObject(raw, `${label}: casting`);
   const withoutResource = input.withoutResource ?? false;
   if (typeof withoutResource !== 'boolean') throw new AppError(`${label}: casting.withoutResource must be true or false`, 400);
   const casting: StoredCasting = { withoutResource };
-  if (input.uses !== undefined && input.uses !== null) casting.uses = await parseFeatureUses(input.uses, { systemId, columnIds });
+  if (input.uses !== undefined && input.uses !== null) casting.uses = await parseFeatureUses(input.uses, { systemId, columns });
   if (input.ability !== undefined && input.ability !== null) {
     if (input.ability === 'choice') {
       casting.abilityChoice = true;

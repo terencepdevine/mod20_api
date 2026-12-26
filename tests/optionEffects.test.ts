@@ -29,7 +29,7 @@ const newPower = async (name: string, tier: number) => {
 // The 2024 Elven Lineage: Drow sees farther and casts with a chosen ability, Wood Elf walks faster
 const elvenLineage = async (overrides: Record<string, unknown> = {}) => {
   const sc = await spellcasting(system);
-  const casting = { withoutResource: true, ability: 'choice', uses: { amount: { type: 'fixed', value: 1 }, recharge: 'longRest' } };
+  const casting = { withoutResource: true, ability: 'choice', uses: { amount: { type: 'fixed', value: 1 }, recharge: ids.longRest } };
   return {
     name: 'Elven Lineage',
     castingAbilities: [abilityId(system, 'Intelligence'), abilityId(system, 'Wisdom'), abilityId(system, 'Charisma')],
@@ -59,6 +59,7 @@ beforeAll(async () => {
   ids.action = await listItemId(system, 'time-units', 'Action');
   ids.darkvision = await listItemId(system, 'sense-types', 'Darkvision');
   ids.walk = await listItemId(system, 'movement-types', 'Walk');
+  ids.longRest = await listItemId(system, 'recharges', 'Long Rest');
   ids.faerieFire = await newPower('Faerie Fire', 1);
   for (const name of ['Acid', 'Fire', 'Poison', 'Necrotic']) ids[name] = await listItemId(system, 'damage-types', name);
 });
@@ -133,7 +134,7 @@ describe('Dragonborn and Tiefling: resistances by lineage, trait uses and choice
       traits: [
         {
           trait: trait.id,
-          uses: { amount: { type: 'proficiencyBonus' }, recharge: 'longRest' },
+          uses: { amount: { type: 'proficiencyBonus' }, recharge: ids.longRest },
           choices: [
             { name: 'Shape', count: { type: 'fixed', value: 1 }, options: [{ name: '15-foot Cone' }, { name: '30-foot Line' }] }
           ]
@@ -151,7 +152,7 @@ describe('Dragonborn and Tiefling: resistances by lineage, trait uses and choice
     });
     expect(res.status).toBe(201);
     const race = res.body.data;
-    expect(race.traits[0].uses).toEqual({ amount: { type: 'proficiencyBonus' }, recharge: 'longRest' });
+    expect(race.traits[0].uses).toEqual({ amount: { type: 'proficiencyBonus' }, recharge: { id: ids.longRest, name: 'Long Rest', slug: 'long-rest' } });
     expect(race.traits[0].choices[0].options.map((option: { name: string }) => option.name)).toEqual(['15-foot Cone', '30-foot Line']);
     expect(race.lineages[0].options[0].resistances).toEqual([{ damageType: expect.objectContaining({ name: 'Acid' }) }]);
 
@@ -166,7 +167,7 @@ describe('Dragonborn and Tiefling: resistances by lineage, trait uses and choice
     const trait = (await send('post', at('/traits'), admin, { name: 'Otherworldly Presence' })).body.data;
     const res = await send('post', at('/races'), admin, {
       name: 'Tiefling',
-      traits: [{ trait: trait.id, uses: { amount: { type: 'column', column: '64b000000000000000000000' }, recharge: 'longRest' } }],
+      traits: [{ trait: trait.id, uses: { amount: { type: 'column', column: '64b000000000000000000000' }, recharge: ids.longRest } }],
       lineages: [
         {
           name: 'Fiendish Legacy',
@@ -184,7 +185,7 @@ describe('Dragonborn and Tiefling: resistances by lineage, trait uses and choice
 
     const ok = await send('post', at('/races'), admin, {
       name: 'Tiefling',
-      traits: [{ trait: trait.id, uses: { amount: { type: 'fixed', value: 1 }, recharge: 'longRest' } }],
+      traits: [{ trait: trait.id, uses: { amount: { type: 'fixed', value: 1 }, recharge: ids.longRest } }],
       lineages: [
         {
           name: 'Fiendish Legacy',
