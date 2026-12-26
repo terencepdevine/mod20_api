@@ -119,7 +119,9 @@ export const systemScopedHandlers = <TDoc>(
       }
       const doc = await EntityModel.findOneAndDelete(filter);
       if (!doc) return next(new AppError(`No ${label} found with that slug`, 404));
-      if (onDelete) await onDelete(doc as TDoc & { _id: Types.ObjectId });
+      // The deleted document (no includeResultMetadata). On a generic model
+      // Mongoose's types also allow the metadata result, hence the cast.
+      if (onDelete) await onDelete(doc as unknown as TDoc & { _id: Types.ObjectId });
 
       sendDeleted(res);
     })
