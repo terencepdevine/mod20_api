@@ -53,16 +53,20 @@ it('marks migrations as run only with --apply, and refuses an unknown name', asy
   const { status, output } = migrate('--mark', '--through', 'updateSystemListDetails', '--apply');
   expect(status).toBe(0);
   expect(output).toMatch(/36 migration\(s\) marked as run/);
-  expect(pending(migrate().output)).toEqual(['2026-12-25-convertArmor', '2026-12-25-syncIndexes']);
+  expect(pending(migrate().output)).toEqual(['2026-12-25-convertArmor', '2026-12-25-syncIndexes', '2026-12-26-fillMissingArrays']);
 });
 
 it('runs the rest in order with --apply, records them, and then has nothing to run', async () => {
   const { status, output } = migrate('--apply');
   expect(status).toBe(0);
   expect(output.indexOf('=== 2026-12-25-convertArmor')).toBeLessThan(output.indexOf('=== 2026-12-25-syncIndexes'));
-  expect(output).toMatch(/2 migration\(s\) run/);
+  expect(output).toMatch(/3 migration\(s\) run/);
 
   const ran = (await records()).filter((record) => record.ranAt);
-  expect(ran.map((record) => record._id)).toEqual(['2026-12-25-convertArmor', '2026-12-25-syncIndexes']);
+  expect(ran.map((record) => record._id)).toEqual([
+    '2026-12-25-convertArmor',
+    '2026-12-25-syncIndexes',
+    '2026-12-26-fillMissingArrays'
+  ]);
   expect(migrate().output).toMatch(/Every migration has run/);
 });

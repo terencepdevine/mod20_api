@@ -66,7 +66,8 @@ const MIGRATIONS = [
   ['2026-12-25', 'convertPowerDetails'],
   ['2026-12-25', 'updateSystemListDetails'],
   ['2026-12-25', 'convertArmor'],
-  ['2026-12-25', 'syncIndexes']
+  ['2026-12-25', 'syncIndexes'],
+  ['2026-12-26', 'fillMissingArrays']
 ].map(([date, script]) => ({ id: `${date}-${script}`, date, script: `${script}.js` }));
 
 const args = process.argv.slice(2);

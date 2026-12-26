@@ -6,7 +6,7 @@ import path from 'path';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { testDatabaseUri } from '../setup/database';
-import { createAdmin, createSystem, TestSystem } from '../helpers';
+import { createAdmin, createSystem, send, TestSystem } from '../helpers';
 
 /**
  * The repair scripts, and the server's start-up check, run
@@ -337,6 +337,25 @@ it('addTimestamps gives roles without them the current time', async () => {
   expect(role?.createdAt).toBeInstanceOf(Date);
   expect(role?.updatedAt).toBeInstanceOf(Date);
   expect(runScript('addTimestamps.js')).toMatch(/0 role\(s\) to give timestamps/);
+});
+
+it('fillMissingArrays gives old records the list fields lean reads need', async () => {
+  // A role saved before casting, columns and proficiencies existed
+  const roles = mongoose.connection.collection('roles');
+  await roles.insertOne({ name: 'Old Brawler', slug: 'old-brawler', system: new mongoose.Types.ObjectId(system.id), hitDie: 10 });
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  expect((await send('get', `/systems/${system.slug}/roles`)).status).toBe(500);
+  errors.mockRestore();
+
+  expect(runScript('fillMissingArrays.js')).toMatch(/roles: \d+ without casting/);
+  expect((await roles.findOne({ name: 'Old Brawler' }))?.casting).toBeUndefined();
+  runScript('fillMissingArrays.js', true);
+  expect(await roles.findOne({ name: 'Old Brawler' })).toMatchObject({ casting: [], columns: [], proficiencies: [] });
+
+  const res = await send('get', `/systems/${system.slug}/roles`);
+  expect(res.status).toBe(200);
+  expect(res.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Old Brawler', powerSystems: [] })]));
+  expect(runScript('fillMissingArrays.js')).toMatch(/0 missing list field\(s\) to set/);
 });
 
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
