@@ -1,63 +1,117 @@
 # Mod20 API
 
-Express.js backend API server for the Mod20 gaming system management platform.
+The Express and MongoDB API behind Mod20, a manager for tabletop game systems: their roles, races, feats, backgrounds, equipment, powers, lists and media. It is written in TypeScript and shares its types with the client through `@mod20/types`.
 
-## Overview
+## Setup
 
-A robust Node.js API server built with Express and TypeScript, providing RESTful endpoints for managing tabletop gaming systems, character races, roles, traits, and media assets. Features comprehensive CRUD operations, image processing, and MongoDB integration with Mongoose ODM.
+You need Node 22.12 or later (`.nvmrc`; `npm install` refuses an older one) and a MongoDB replica set, because saves that touch several collections run in transactions. MongoDB Atlas is one; a local server needs `--replSet`.
 
-## Tech Stack
-
-- **Runtime**: Node.js with TypeScript compilation
-- **Framework**: Express.js for HTTP server and routing
-- **Database**: MongoDB with Mongoose ODM
-- **Image Processing**: Sharp for image optimization and resizing
-- **File Upload**: Multer for multipart form handling
-- **Type Safety**: Shared types from @mod20/types package
-- **Build**: TypeScript compiler with watch mode for development
-
-## Project Structure
-
-### Core Directories
+The API reads `@mod20/types` from the folder beside it, so check out both repositories side by side:
 
 ```
-├── controllers/         # Request handlers and business logic
-├── models/             # Mongoose schemas and data models
-├── routes/             # Express route definitions
-├── utils/              # Utility functions and helpers
-├── public/             # Static file serving (images, media)
-│   └── img/media/      # Processed image storage
-├── app.ts              # Express application setup
-├── app.js              # Compiled JavaScript entry point
-└── package.json        # Dependencies and scripts
+mod20/
+├── mod20_api/
+└── mod20_types/
 ```
 
-## Key Features
+Then:
 
-### RESTful API Design
-- **Resource-Based**: Clear URL patterns following REST conventions
-- **HTTP Methods**: Proper use of GET, POST, PUT, DELETE
-- **Status Codes**: Appropriate HTTP status code responses
-- **Error Handling**: Comprehensive error handling with custom error classes
+```bash
+cd mod20_api
+npm install
+cp config.env.example config.env   # then fill it in (see Config)
+npm run dev                        # http://localhost:3000/api/v1
+```
 
-### Database Integration
-- **MongoDB**: Document-based storage for flexible gaming content
-- **Mongoose ODM**: Schema validation and relationship management
-- **Population**: Automatic relationship resolution for related entities
-- **Indexing**: Optimized queries with proper database indexing
+`npm run build` compiles to `dist/`: `dist/mod20_api` (the server, started with `npm start`) and `dist/mod20_types` (the shared code it uses). Deploy both.
 
-### Image Processing Pipeline
-- **Sharp Integration**: High-performance image processing
-- **Multiple Variants**: Automatic generation of background and gallery sizes
-- **File Management**: Organized storage with timestamp-based naming
-- **Metadata Tracking**: Complete image metadata and processing information
+## Config
 
-### Comprehensive CRUD Operations
-- **Systems**: Create, read, update, delete game systems
-- **Races**: Manage character races with speed attributes and traits
-- **Roles**: Handle character classes with abilities and proficiencies
-- **Traits**: Create reusable character features with ordering
-- **Media**: Upload, process, and serve image assets
+The server reads `config.env` in the folder it starts in. It refuses to start without the first three, and prints only the names of missing settings, never values.
+
+| Setting | |
+| --- | --- |
+| `DATABASE` | MongoDB connection string. `<PASSWORD>` in it is replaced by `DATABASE_PASSWORD`. |
+| `DATABASE_PASSWORD` | Needed when `DATABASE` contains `<PASSWORD>`. |
+| `JWT_SECRET` | Signs login tokens. |
+| `JWT_EXPIRES_IN`, `JWT_COOKIE_EXPIRES_IN` | How long a login lasts (`90d`, and the cookie in days). |
+| `CORS_ORIGIN` | Comma-separated client origins allowed to call the API (default `http://localhost:5173`). |
+| `EMAIL_FROM`, `CLIENT_URL` | The sender of password reset emails and the client their links open. Without them, reset emails are off. |
+| `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USERNAME`, `EMAIL_PASSWORD` | The SMTP server for those emails. |
+| `NODE_ENV` | `development` logs requests; `production` hides error details and sends secure cookies. |
+| `PORT` | Default 3000. |
+| `PUBLIC_DIR` | Where uploads are stored and served from (default `public/` in the folder the server starts in). |
+
+## Scripts
+
+```bash
+npm run dev          # the server from the TypeScript source (ts-node)
+npm run build        # compile to dist/
+npm run watch        # compile on change
+npm start            # the compiled server
+npm test             # build, then the tests (in-memory MongoDB; never config.env or a real database)
+npm run test:watch   # the tests, again on each change
+npm run typecheck    # type check the app and the tests
+npm run migrate      # list the data migrations not run yet
+```
+
+### Migrations
+
+Data changes that existing databases need are scripts in `scripts/`. Each is a dry run that reports what it would change, unless given `--apply`, and each can still be run on its own (`node scripts/convertArmor.js`). The runner runs them in date order and records each in the database (the `migrations` collection), so each runs once. It never runs on start-up: run it yourself after a deploy, after `npm run build`.
+
+```bash
+npm run migrate                                   # what hasn't run yet, in order
+npm run migrate -- --apply                        # run those, each with --apply
+```
+
+A database whose scripts were run by hand marks them first, so they aren't run again:
+
+```bash
+npm run migrate:mark -- --through <name>          # list what would be marked
+npm run migrate:mark -- --through <name> --apply  # every migration up to <name>
+npm run migrate:mark -- <name> <name> --apply     # just these
+```
+
+A name is a script's name (`convertArmor`) or its id (`2026-12-25-convertArmor`). A failing migration stops the run, and it and the ones after it stay unrecorded.
+
+To add a migration, write the script in `scripts/` like the others (`connectDB()`, a dry run unless `--apply`, `process.exitCode = 1` on failure), add it at the end of `MIGRATIONS` in `scripts/migrate.js` with today's date, and test it in `tests/regressions/scripts.test.ts`.
+
+## Routes
+
+All routes start with `/api/v1`. Reading a system and its content is open to everyone. Writing needs an admin's login token (`Authorization: Bearer <token>`); "user" means any logged-in user.
+
+| Route | Methods | Who |
+| --- | --- | --- |
+| `/systems` | GET, POST | read: anyone, write: admin |
+| `/systems/:systemSlug` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/systems/:systemSlug/navigation`, `/introduction` | GET | anyone |
+| `/systems/:systemSlug/lists` (`?kinds=a,b`) | GET | anyone |
+| `/systems/:systemSlug/lists/:kind` | GET, PUT (the whole list) | read: anyone, write: admin |
+| `/systems/:systemSlug/abilities`, `/skills` | GET, PUT (the whole list) | read: anyone, write: admin |
+| `/systems/:systemSlug/roles` | GET, POST | read: anyone, write: admin |
+| `/systems/:systemSlug/roles/:sectionSlug` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/systems/:systemSlug/roles/:sectionSlug/subroles` | GET, POST | read: anyone, write: admin |
+| `/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/systems/:systemSlug/races`, `/traits`, `/languages` | GET, POST | read: anyone, write: admin |
+| `/systems/:systemSlug/races/:sectionSlug`, `/traits/:sectionSlug`, `/languages/:sectionSlug` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/systems/:systemSlug/tracks`, `/equipment`, `/feats`, `/backgrounds`, `/power-systems`, `/powers` | GET, POST | read: anyone, write: admin |
+| `/systems/:systemSlug/tracks/:trackSlug`, `/equipment/:equipmentSlug`, `/feats/:featSlug`, `/backgrounds/:backgroundSlug`, `/power-systems/:powerSystemSlug`, `/powers/:powerSlug` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `.../features` under a role, subrole, feat or background | GET, POST | read: anyone, write: admin |
+| `.../features/order` | PATCH | admin |
+| `.../features/:featureId` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/images` | GET, POST (upload) | read: anyone, upload: admin |
+| `/images/:id` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/pdfs/upload` | POST | admin |
+| `/pdfs/system/:systemId` | GET | admin |
+| `/pdfs/:pdfId` | PATCH, DELETE | admin |
+| `/users/signup`, `/users/login`, `/users/forgotPassword` | POST | anyone (rate limited) |
+| `/users/resetPassword/:token` | PATCH | anyone |
+| `/users/me`, `/users/updateMe`, `/users/updateMyPassword`, `/users/deleteMe` | GET, PATCH, PATCH, DELETE | user |
+| `/users`, `/users/:id` | GET, POST / GET, PATCH, DELETE | admin |
+
+Anything else is a 404 in the error shape below. Slugs are unique within their system (subroles within their role), so a record is always found inside its system.
+
+Deleting a system deletes everything in it, its media files included. Deleting a role takes its features and subroles with it, and deleting a subrole, feat or background takes its features. Each delete saves all or nothing, and files go only once it is saved. Records still in use elsewhere (a feat a background grants, an image a page shows, a list item a record picks) can't be deleted: the 400 says where they're used.
 
 ## Response Shape
 
@@ -102,6 +156,8 @@ GET /api/v1/systems/my-system/equipment?type=gear&search=rope&limit=20&page=1
 { "status": "success", "results": 3, "total": 3, "page": 1, "pages": 1, "data": [ ... ] }
 ```
 
+Query strings are flat: a key sent twice keeps its last value, and keys that start with `$` or contain `.` are dropped, as they are from bodies.
+
 **Several system lists at once**: `GET /systems/:systemSlug/lists?kinds=sizes,conditions` returns `{ sizes: [...], conditions: [...] }` (every kind without `kinds`; an unknown kind is a 400), for forms that need several lists.
 
 **A delete**: `204 No Content`, with no body
@@ -123,45 +179,42 @@ DELETE /api/v1/systems/my-system/traits/darkvision
 }
 ```
 
-Database validation errors come back the same way, in plain words ("Name must have at least 4 characters"). A body that isn't valid JSON or an id that isn't one is a 400; a body or file over its limit is a 413 that names the limit.
+Database validation errors come back the same way, in plain words ("Name must have at least 4 characters"). A body that isn't valid JSON or an id that isn't one is a 400; a body or file over its limit is a 413 that names the limit. A missing login is a 401, a user without the right role a 403, and too many logins, signups or password reset requests a 429.
 
 **New nested items others point at**: a new item that another part of the same request points at carries a temporary key instead of an id, and the request points at the key. The API gives the item its id before checking anything; keys are never stored, and a key that matches nothing is a 400. Two places use them: a role's new class table columns (`{ key: "new-1", name, ... }`), counted by casting amounts (`{ type: "column", column: "new-1" }`), and a system's new languages, granted by starting languages in the same update.
 
 Logging in, signing up and changing a password also send the login token beside the user: `{ status: 'success', token, data: user }`.
 
-The controllers send responses through `utils/respond.ts` (`sendItem`, `sendList`, `sendDeleted`). `tests/responseShape.test.ts` calls every GET route and checks the shape.
+The controllers send responses through `utils/respond.ts` (`sendItem`, `sendList`, `sendDeleted`), and errors by throwing `AppError` (`utils/appError.ts`) with a status code, which `controllers/errorController.ts` turns into the shape above. `tests/responseShape.test.ts` calls every GET route and checks the shape.
 
-## Build and Development
+## Code layout
 
-### Development Commands
-```bash
-npm run dev          # Start development server with ts-node
-npm run build        # Compile TypeScript to JavaScript
-npm run watch        # TypeScript watch mode compilation
-npm start           # Run compiled JavaScript server
-npm test            # Build, then run the tests (in-memory MongoDB, no config.env)
-npm run test:watch  # Re-run tests on change
-npm run typecheck   # Type check the app and the tests
+```
+├── server.ts        # Reads config.env, connects to MongoDB, starts the app
+├── app.ts           # Express: security headers, CORS, rate limits, body parsing, routes, errors
+├── routes/          # One router per entity, nested under /systems/:systemSlug
+├── controllers/     # Request handlers
+├── models/          # Mongoose schemas
+├── utils/           # Input parsers (*Input.ts), shared checks (parse.ts), helpers
+├── scripts/         # Data migrations and their runner (plain JavaScript, loads dist/)
+└── tests/           # Jest against an in-memory MongoDB replica set
 ```
 
-### Critical Build Requirements
-⚠️ **MANDATORY**: Run `npm run build` after ANY changes to `.ts` files
+## Adding an entity
 
-The server runs compiled JavaScript (.js files), not TypeScript directly. Without building:
-- TypeScript changes will NOT take effect
-- New schema fields won't appear in API responses
-- Server restart alone is insufficient
+Take feats as the pattern (`featModel.ts`, `featInput.ts`, `featController.ts`, `featRoutes.ts`).
 
-## Related Repositories
+1. **Types**: in `mod20_types`, the record (`FeatType`), what a request sends (`FeatInput`) and, if it's listed, its list summary. Use `id` for references, never `_id`.
+2. **Model** (`models/<entity>Model.ts`): a `system` reference, `name` and `slug` with `pre('validate', setSlug)` and `pre('findOneAndUpdate', setSlug)`, a unique `{ system, slug }` index, and a `pre(/^find/)` hook that populates what responses show unless the query passes `skipPopulation`. Add images with `images: [{ imageId, orderby }]` and `backgroundImageId`, and list the image fields in `utils/mediaRefs.ts` so they're checked and protected.
+3. **Input parser** (`utils/<entity>Input.ts`): turns the request body into what is saved, and throws a 400 `AppError` for anything wrong. Build it from `utils/parse.ts` (`asObject`, `wholeNumber`, `text`, `optionalText`, `idList`, `keepId`, ...) and check references against the system (`utils/systemListRefs.ts`, `utils/mediaRefs.ts`).
+4. **Controller** (`controllers/<entity>Controller.ts`): find the system from the URL (`findSystemId` or `findSystem`), never from the body; check the name is free in it (`assertNameFree`); answer with `sendItem`, `sendListResult` and `sendDeleted`. A delete that removes related records runs them in `inTransaction` (`utils/transaction.ts`), and refuses while something uses the record (`findItemsInUse`).
+5. **Routes** (`routes/<entity>Routes.ts`): `express.Router({ mergeParams: true })`, writes behind `authController.protect` and `authController.restrictTo('admin')`. Mount it in `routes/systemRoutes.ts` (`router.use('/:systemSlug/<entities>', ...)`).
+6. **System delete**: add the model to `SYSTEM_DATA_MODELS` in `controllers/systemController.ts`, so deleting a system deletes it.
+7. **Tests**: add it to `SPECS` in `tests/crud.test.ts` (create, read, list, update, delete, and the 401 and 403 refusals); `tests/responseShape.test.ts` picks up its GET routes.
+8. **Existing data**: if stored records need changing, add a migration (see Migrations).
+9. `npm run typecheck`, `npm test` and `npm run build`.
 
-- **mod20_client**: React frontend that consumes this API
-- **mod20_types**: Shared TypeScript type definitions
+## Related repositories
 
-## Contributing
-
-### Development Workflow
-1. Make changes to TypeScript files (`.ts`)
-2. Run `npm run build` to compile changes
-3. Restart the server to load new JavaScript
-4. Test API endpoints with updated functionality
-5. Ensure all relationships and populate queries work correctly
+- **mod20_client**: the React client that uses this API
+- **mod20_types**: the shared TypeScript types

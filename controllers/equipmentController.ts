@@ -4,15 +4,14 @@ import { EquipmentKind } from '@mod20/types';
 import { EQUIPMENT_KINDS, isEquipmentKind, parseEquipmentInput, ParsedEquipment } from '../utils/equipmentInput';
 import { EQUIPMENT_REFERENCES, findItemsInUse } from '../utils/systemListRefs';
 import { findSystemId } from '../utils/systemScope';
-import { toSlug } from '../utils/slug';
 
 const Equipment = require('../models/equipmentModel');
-const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
 import { routeParam } from '../utils/routeParams';
+import { assertNameFree, findSystem } from '../utils/parse';
 
 // Equipment routes are nested under /api/v1/systems/:systemSlug/equipment
 
@@ -20,28 +19,15 @@ import { routeParam } from '../utils/routeParams';
  * The system from the URL with what item input is checked against (its
  * currencies). 404 when it doesn't exist.
  */
-const findSystem = async (req: Request) => {
-  const system: { _id: Types.ObjectId; gameplay: { currencies: Array<{ _id: Types.ObjectId }> } } | null =
-    await System.findOne({ slug: req.params.systemSlug }, '_id gameplay.currencies', { skipPopulation: true }).lean();
-  if (!system) throw new AppError('No system found with that slug', 404);
+const systemContext = async (req: Request) => {
+  const system = await findSystem<{ _id: Types.ObjectId; gameplay: { currencies: Array<{ _id: Types.ObjectId }> } }>(
+    req,
+    '_id gameplay.currencies'
+  );
   return { id: system._id, currencyIds: system.gameplay.currencies.map((currency) => currency._id) };
 };
 
 const itemFilter = (systemId: Types.ObjectId, equipmentSlug: string) => ({ system: systemId, slug: equipmentSlug });
-
-/**
- * Throws a 400 when another item of the system already has a name with the
- * same slug (the { slug, system } unique index would refuse it less clearly)
- */
-const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined, exceptId?: Types.ObjectId) => {
-  if (name === undefined) return;
-  const clash = await Equipment.findOne(
-    { system: systemId, slug: toSlug(name), ...(exceptId && { _id: { $ne: exceptId } }) },
-    'name',
-    { skipPopulation: true }
-  );
-  if (clash) throw new AppError(`This system already has an item named "${clash.name}"`, 400);
-};
 
 // The update for parsed input: cleared fields are unset, not stored as null
 const toUpdate = ({ data, unset }: ParsedEquipment) => ({
@@ -112,9 +98,9 @@ exports.getEquipment = catchAsync(async (req: Request, res: Response, next: Next
 
 exports.createEquipment = catchAsync(async (req: Request, res: Response) => {
   // The system always comes from the URL, never the request body
-  const system = await findSystem(req);
+  const system = await systemContext(req);
   const { data } = await parseEquipmentInput(req.body, system);
-  await assertNameFree(system.id, data.name);
+  await assertNameFree(Equipment, { system: system.id }, data.name, 'an item');
   const created = await Equipment.create({ ...data, system: system.id });
 
   // Re-fetch so the response is the populated EquipmentType shape
@@ -124,13 +110,13 @@ exports.createEquipment = catchAsync(async (req: Request, res: Response) => {
 });
 
 exports.updateEquipment = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const system = await findSystem(req);
+  const system = await systemContext(req);
   const filter = itemFilter(system.id, routeParam(req, 'equipmentSlug'));
   const stored = await Equipment.findOne(filter, '_id type', { skipPopulation: true });
   if (!stored) return next(new AppError('No item found with that slug in this system', 404));
 
   const parsed = await parseEquipmentInput(req.body, system, { id: stored._id, type: stored.type });
-  await assertNameFree(system.id, parsed.data.name, stored._id);
+  await assertNameFree(Equipment, { system: system.id }, parsed.data.name, 'an item', stored._id);
 
   const item = await Equipment.findOneAndUpdate(filter, toUpdate(parsed), { returnDocument: 'after', runValidators: true });
   if (!item) return next(new AppError('No item found with that slug in this system', 404));

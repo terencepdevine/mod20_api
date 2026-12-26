@@ -2,6 +2,7 @@ import { LabelledEntity, SystemEntityLabel, SystemLabels } from '@mod20/types';
 // The shared defaults and plural rule (runtime code in mod20_types, compiled
 // with the API into dist/mod20_types), so the API and client can't differ
 import { entityLabel, LABEL_MAX_LENGTH, LABELLED_ENTITIES } from '../../mod20_types/src/SystemLabels';
+import { isObject } from './parse';
 
 const AppError = require('./appError');
 
@@ -22,7 +23,7 @@ export const getPluralLabel = (labels: SystemLabels | undefined, entity: Labelle
  */
 export const parseSystemLabels = (raw: unknown): SystemLabels | null => {
   if (raw === null) return null;
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('labels must be an object', 400);
   }
 
@@ -39,7 +40,7 @@ export const parseSystemLabels = (raw: unknown): SystemLabels | null => {
   for (const entity of LABELLED_ENTITIES) {
     const value = (raw as Record<string, unknown>)[entity];
     if (value === undefined || value === null) continue;
-    if (typeof value !== 'object' || Array.isArray(value)) {
+    if (!isObject(value)) {
       throw new AppError(`labels.${entity} must be an object`, 400);
     }
 

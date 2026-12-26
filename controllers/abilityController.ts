@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import mongoose, { Types } from 'mongoose';
+import { Types } from 'mongoose';
+import { inTransaction } from '../utils/transaction';
 import { findSystemId } from '../utils/systemScope';
 import { ABILITY_REFERENCES } from '../utils/systemListRefs';
 import { createNamedItemParser, ParsedNamedItem, readListItems } from '../utils/namedListInput';
@@ -60,23 +61,18 @@ exports.saveAbilities = catchAsync(
     const systemId = await findSystemId(req);
     const items = atField('items', () => parseAbilities(req.body));
 
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(() =>
-        replaceSystemCollection({
-          model: Ability,
-          systemId,
-          items,
-          references: ABILITY_REFERENCES,
-          systemField: 'gameplay.abilities',
-          // A cleared abbreviation is stored empty and derived on display
-          extraFields: (item) => ({ abbr: item.abbr ?? '' }),
-          session
-        })
-      );
-    } finally {
-      await session.endSession();
-    }
+    await inTransaction((session) =>
+      replaceSystemCollection({
+        model: Ability,
+        systemId,
+        items,
+        references: ABILITY_REFERENCES,
+        systemField: 'gameplay.abilities',
+        // A cleared abbreviation is stored empty and derived on display
+        extraFields: (item) => ({ abbr: item.abbr ?? '' }),
+        session
+      })
+    );
 
     const saved = await findAbilities(systemId);
 

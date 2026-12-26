@@ -3,6 +3,7 @@ import { PowerGrantCasting, PowerGrantFilter, PowerGrantInput } from '@mod20/typ
 import { parseScalingAmount, AmountColumn } from './scalingAmount';
 import { parseFeatureUses } from './featureInput';
 import { isHexId } from './objectId';
+import { asObject, distinctIds, isWhole } from './parse';
 
 const AppError = require('./appError');
 
@@ -31,8 +32,6 @@ type StoredCasting = Omit<PowerGrantCasting<string, string>, 'ability'> & { abil
 type WithStoredCasting<T> = T extends unknown ? Omit<T, 'casting'> & { casting?: StoredCasting } : never;
 export type StoredPowerGrant = WithStoredCasting<PowerGrantInput>;
 
-type Fields = Record<string, unknown>;
-
 interface PowerSystemRules {
   _id: Types.ObjectId;
   name: string;
@@ -41,18 +40,6 @@ interface PowerSystemRules {
   rules: { ritual: { enabled: boolean } };
   categories: Array<{ _id: Types.ObjectId }>;
 }
-
-const asObject = (raw: unknown, label: string): Fields => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
-  return raw as Fields;
-};
-
-const idList = (value: unknown, label: string): string[] => {
-  if (!Array.isArray(value) || !value.every(isHexId) || new Set(value).size !== value.length) {
-    throw new AppError(`${label} must be a list of distinct ids`, 400);
-  }
-  return value;
-};
 
 const parseCasting = async (raw: unknown, { systemId, columns, castingAbilities = [] }: ParsePowerGrantsOptions, label: string) => {
   const input = asObject(raw, `${label}: casting`);
@@ -122,7 +109,7 @@ export const parsePowerGrants = async (raw: unknown, options: ParsePowerGrantsOp
         if (!isHexId(power.power)) throw new AppError(`${at}, power ${powerIndex + 1}: power must be a power id`, 400);
         const minLevel = power.minLevel;
         if (minLevel !== undefined && minLevel !== null) {
-          if (!Number.isInteger(minLevel) || (minLevel as number) < 1 || (minLevel as number) > maxLevel) {
+          if (!isWhole(minLevel, 1, maxLevel)) {
             throw new AppError(`${at}, power ${powerIndex + 1}: minLevel must be a whole number from 1 to ${maxLevel}`, 400);
           }
           return { power: power.power, minLevel: minLevel as number };
@@ -143,7 +130,7 @@ export const parsePowerGrants = async (raw: unknown, options: ParsePowerGrantsOp
     const filter: PowerGrantFilter<string, string, string> = {};
 
     if (rawFilter.roles !== undefined) {
-      const ids = idList(rawFilter.roles, `${at}: filter.roles`);
+      const ids = distinctIds(rawFilter.roles, `${at}: filter.roles`);
       const Role = require('../models/roleModel');
       if ((await Role.countDocuments({ _id: { $in: ids }, system: systemId })) !== ids.length) {
         throw new AppError(`${at}: filter.roles must be this system's roles`, 400);
@@ -151,7 +138,7 @@ export const parsePowerGrants = async (raw: unknown, options: ParsePowerGrantsOp
       if (ids.length) filter.roles = ids;
     }
     if (rawFilter.subroles !== undefined) {
-      const ids = idList(rawFilter.subroles, `${at}: filter.subroles`);
+      const ids = distinctIds(rawFilter.subroles, `${at}: filter.subroles`);
       const Subrole = require('../models/subroleModel');
       if ((await Subrole.countDocuments({ _id: { $in: ids }, system: systemId })) !== ids.length) {
         throw new AppError(`${at}: filter.subroles must be this system's subroles`, 400);
@@ -159,7 +146,7 @@ export const parsePowerGrants = async (raw: unknown, options: ParsePowerGrantsOp
       if (ids.length) filter.subroles = ids;
     }
     if (rawFilter.categories !== undefined) {
-      const ids = idList(rawFilter.categories, `${at}: filter.categories`);
+      const ids = distinctIds(rawFilter.categories, `${at}: filter.categories`);
       if (!ids.every((id) => powerSystem.categories.some((category) => category._id.equals(id)))) {
         throw new AppError(`${at}: filter.categories must be ${powerSystem.name}'s categories`, 400);
       }

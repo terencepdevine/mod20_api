@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { RoleColumnFormat, ScalingAmountInput, ScalingAmountKind, ScalingAmountPart, ScalingAmountRounding } from '@mod20/types';
 import { isHexId } from './objectId';
+import { isObject, isWhole } from './parse';
 
 const Ability = require('../models/abilityModel');
 const AppError = require('./appError');
@@ -32,8 +33,6 @@ interface ParseScalingAmountOptions {
   label: string;
 }
 
-const isWhole = (value: unknown, min: number): value is number => Number.isInteger(value) && (value as number) >= min;
-
 /**
  * Validates one part of an amount (everything but plus) and returns it with
  * only the keys of its type.
@@ -42,7 +41,7 @@ const parsePart = async (
   raw: unknown,
   { systemId, columns, label }: ParseScalingAmountOptions
 ): Promise<ScalingAmountPart<string>> => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError(`${label} must be an amount ({ type, ... })`, 400);
   }
   const { type, value, ability, minimum, column, multiplier, divisor, rounding } = raw as Record<string, unknown>;

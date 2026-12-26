@@ -44,11 +44,9 @@ export const seedAbilitiesAndSkills = async (
   systemId: Types.ObjectId,
   session?: ClientSession
 ): Promise<void> => {
-  const [hasAbilities, hasSkills] = await Promise.all([
-    Ability.exists({ system: systemId }).session(session ?? null),
-    Skill.exists({ system: systemId }).session(session ?? null)
-  ]);
-  if (hasAbilities || hasSkills) return;
+  // One at a time: a transaction can't run operations in parallel
+  if (await Ability.exists({ system: systemId }).session(session ?? null)) return;
+  if (await Skill.exists({ system: systemId }).session(session ?? null)) return;
 
   const abilities = await Ability.insertMany(
     DEFAULT_ABILITIES.map((ability, order) => ({ ...ability, order, system: systemId })),

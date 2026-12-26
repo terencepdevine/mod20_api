@@ -22,6 +22,7 @@ const SystemListItem = require('../models/systemListItemModel');
 const Trait = require('../models/traitModel');
 import { atField, FieldError, FieldErrors } from './fieldErrors';
 import { parseFeatureChoices, parseFeatureUses } from './featureInput';
+import { isWhole, keepId, optionalText } from './parse';
 
 const AppError = require('./appError');
 
@@ -42,22 +43,6 @@ const requireText = (value: unknown, max: number, message: string): string => {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text || text.length > max) throw new AppError(`${message} (1 to ${max} characters)`, 400);
   return text;
-};
-
-// Trimmed optional text (undefined when empty), or a 400 when too long or not text
-const optionalText = (value: unknown, max: number, label: string): string | undefined => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string') throw new AppError(`${label} must be text`, 400);
-  const text = value.trim();
-  if (text.length > max) throw new AppError(`${label} must have ${max} characters or fewer`, 400);
-  return text || undefined;
-};
-
-// A subdocument id sent to keep an existing entry, as _id
-const keepId = (id: unknown, label: string): { _id?: string } => {
-  if (id === undefined || id === null || id === '') return {};
-  if (typeof id !== 'string' || !isHexId(id)) throw new AppError(`${label} has an invalid id`, 400);
-  return { _id: id };
 };
 
 // The fields a lineage option may have; any other is refused
@@ -147,7 +132,7 @@ const parseRaceLineages = async (raw: unknown, systemId: Types.ObjectId) => {
                 levels.push(
                   await atField(`levels.${levelIndex}`, async () => {
                     const { level, text, powerGrants } = (levelEntry ?? {}) as Record<string, unknown>;
-                    if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+                    if (!isWhole(level, 1, maxLevel)) {
                       throw new AppError(`"${optionName}": each level must be a whole number from 1 to ${maxLevel}`, 400, 'level');
                     }
                     return {
@@ -237,7 +222,7 @@ const parseRaceTraits = async (raw: unknown, systemId: Types.ObjectId) => {
 
         if (typeof trait !== 'string' || !isHexId(trait)) throw new AppError(`${position} needs a trait`, 400, 'trait');
         const hasLevel = level !== undefined && level !== null;
-        if (hasLevel && (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel)) {
+        if (hasLevel && (!isWhole(level, 1, maxLevel))) {
           throw new AppError(`${position}: level must be a whole number from 1 to ${maxLevel}`, 400, 'level');
         }
 
@@ -310,7 +295,7 @@ const parseRaceSenses = async (
     const { sense, range, note } = (entry ?? {}) as Partial<RaceSenseInput>;
     const position = `Sense ${index + 1}`;
 
-    if (!Number.isInteger(range) || (range as number) < 1) {
+    if (!isWhole(range, 1)) {
       throw new AppError(`${position}: range must be a whole number of feet, at least 1`, 400);
     }
     const trimmedNote = parseNote(note, position);
@@ -379,7 +364,7 @@ const parseRaceMovement = async (raw: unknown, systemId: Types.ObjectId) => {
     if (typeof movementType !== 'string' || !isHexId(movementType)) {
       throw new AppError(`${position} needs a movement type`, 400);
     }
-    if (speed != null && (!Number.isInteger(speed) || (speed as number) < 0)) {
+    if (speed != null && (!isWhole(speed, 0))) {
       throw new AppError(`${position}: speed must be a whole number of feet, 0 or more`, 400);
     }
     const target = equalTo == null || equalTo === '' ? undefined : equalTo;

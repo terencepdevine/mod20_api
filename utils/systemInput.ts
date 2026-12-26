@@ -7,6 +7,7 @@ import { parseRichText } from './richText';
 import { atField, FieldErrors } from './fieldErrors';
 import { NewItem } from './proficiencyGrants';
 import { assignTempKeys, resolveTempKey, TempKeys } from './tempKeys';
+import { isObject } from './parse';
 
 const AppError = require('./appError');
 
@@ -44,9 +45,6 @@ export interface SystemChanges {
   languageKeys?: TempKeys;
   languages?: unknown; // The whole language list when sent, for prepareLanguages
 }
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 // An image id, or null to clear it ("" counts as null)
 const imageId = (value: unknown, label: string): string | null => {

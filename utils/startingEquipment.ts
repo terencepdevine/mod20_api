@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { isHexId } from './objectId';
+import { asObject, wholeNumber } from './parse';
 
 const AppError = require('./appError');
 
@@ -20,24 +21,6 @@ export interface StartingEquipmentSaveData {
   }>;
   note?: string;
 }
-
-type Fields = Record<string, unknown>;
-
-const asObject = (value: unknown, label: string): Fields => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new AppError(`${label} must be an object`, 400);
-  }
-  return value as Fields;
-};
-
-const wholeNumber = (value: unknown, min: number, max: number, label: string): number => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new AppError(`${label} must be a whole number from ${min} to ${max}`, 400);
-  }
-  return value;
-};
-
-const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
 
 /**
  * Validates starting equipment (StartingEquipmentInput) for anything that
@@ -82,7 +65,7 @@ export const parseStartingEquipment = async (
     labels.add(label.toLowerCase());
 
     if (option.id !== undefined) {
-      if (!isId(option.id) || !storedOptionIds.includes(option.id)) {
+      if (!isHexId(option.id) || !storedOptionIds.includes(option.id)) {
         throw new AppError(`${position} has an id that isn't one of the stored options`, 400);
       }
       if (optionIds.has(option.id)) throw new AppError(`${position} appears twice`, 400);
@@ -96,7 +79,7 @@ export const parseStartingEquipment = async (
     const seen = new Set<string>();
     const items = rawItems.map((rawEntry: unknown, itemIndex: number) => {
       const entry = asObject(rawEntry, `${position}, item ${itemIndex + 1}`);
-      if (!isId(entry.item)) throw new AppError(`${position}, item ${itemIndex + 1} must be an item id`, 400);
+      if (!isHexId(entry.item)) throw new AppError(`${position}, item ${itemIndex + 1} must be an item id`, 400);
       if (seen.has(entry.item)) throw new AppError(`${position} lists an item twice`, 400);
       seen.add(entry.item);
       itemIds.add(entry.item);
@@ -114,7 +97,7 @@ export const parseStartingEquipment = async (
     let money: StartingEquipmentSaveData['options'][number]['money'];
     if (option.money !== undefined && option.money !== null) {
       const rawMoney = asObject(option.money, `${position}: money`);
-      if (!isId(rawMoney.currency) || !currencyIds.some((id) => id.equals(rawMoney.currency as string))) {
+      if (!isHexId(rawMoney.currency) || !currencyIds.some((id) => id.equals(rawMoney.currency as string))) {
         throw new AppError(`${position}: money must be in one of this system's currencies`, 400);
       }
       money = {

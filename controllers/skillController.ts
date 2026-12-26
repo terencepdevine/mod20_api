@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import mongoose, { Types } from 'mongoose';
+import { Types } from 'mongoose';
+import { inTransaction } from '../utils/transaction';
 import { findSystemId } from '../utils/systemScope';
 import { SKILL_REFERENCES } from '../utils/systemListRefs';
 import { createNamedItemParser, ParsedNamedItem, readListItems } from '../utils/namedListInput';
@@ -63,22 +64,17 @@ exports.saveSkills = catchAsync(
     const systemId = await findSystemId(req);
     const items = await atField('items', () => parseSkills(req.body, systemId));
 
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(() =>
-        replaceSystemCollection({
-          model: Skill,
-          systemId,
-          items,
-          references: SKILL_REFERENCES,
-          systemField: 'gameplay.skills',
-          extraFields: (item) => ({ relatedAbility: item.relatedAbility }),
-          session
-        })
-      );
-    } finally {
-      await session.endSession();
-    }
+    await inTransaction((session) =>
+      replaceSystemCollection({
+        model: Skill,
+        systemId,
+        items,
+        references: SKILL_REFERENCES,
+        systemField: 'gameplay.skills',
+        extraFields: (item) => ({ relatedAbility: item.relatedAbility }),
+        session
+      })
+    );
 
     const saved = await findSkills(systemId);
 

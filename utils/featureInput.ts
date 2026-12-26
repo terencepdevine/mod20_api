@@ -15,6 +15,7 @@ import { parseFeatGrants } from './featGrants';
 import { parsePowerGrants, StoredPowerGrant } from './powerGrants';
 import { isHexId } from './objectId';
 import { atField } from './fieldErrors';
+import { assertDistinct, isObject, isWhole, keepId } from './parse';
 
 const AppError = require('./appError');
 
@@ -54,14 +55,14 @@ export const parseLevel = (level: unknown, maxLevel: number, label = 'Feature le
   if (level === undefined || level === null || level === '') {
     throw new AppError('Role and subrole features must have a level', 400);
   }
-  if (!Number.isInteger(level) || (level as number) < minLevel || (level as number) > maxLevel) {
+  if (!isWhole(level, minLevel, maxLevel)) {
     throw new AppError(`${label} must be a whole number from ${minLevel} to ${maxLevel}`, 400);
   }
   return level as number;
 };
 
 export const parseOrder = (order: unknown, label = 'Feature order'): number => {
-  if (!Number.isInteger(order) || (order as number) < 0) {
+  if (!isWhole(order, 0)) {
     throw new AppError(`${label} must be a whole number of 0 or more`, 400);
   }
   return order as number;
@@ -118,7 +119,7 @@ export const parseFeatureUses = async (
   raw: unknown,
   { systemId, columns }: Pick<FeatureOwnerContext, 'systemId' | 'columns'>
 ): Promise<FeatureUsesInput> => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('uses must be { amount, recharge, partialRegain? } or null', 400);
   }
   const { amount, recharge, partialRegain } = raw as Record<string, unknown>;
@@ -154,22 +155,6 @@ const requireName = (value: unknown, label: string): string => {
     throw new AppError(`${label} needs a name of 1 to ${CHOICE_NAME_MAX_LENGTH} characters`, 400);
   }
   return name;
-};
-
-// A subdocument id sent to keep an existing entry, as _id
-const keepId = (id: unknown, label: string): { _id?: string } => {
-  if (id === undefined || id === null || id === '') return {};
-  if (typeof id !== 'string' || !isHexId(id)) throw new AppError(`${label} has an invalid id`, 400);
-  return { _id: id };
-};
-
-// Throws a 400 unless names are distinct, ignoring case
-const assertDistinct = (names: string[], message: (name: string) => string) => {
-  const seen = new Set<string>();
-  for (const name of names) {
-    if (seen.has(name.toLowerCase())) throw new AppError(message(name), 400);
-    seen.add(name.toLowerCase());
-  }
 };
 
 // The fields an option may have; any other is refused
@@ -237,7 +222,7 @@ export const parseFeatureChoices = async (raw: unknown, context: ChoiceContext):
 
 // One option of a choice: its text, level and prerequisite, and its grants
 const parseChoiceOption = async (option: unknown, position: string, context: ChoiceContext) => {
-  if (typeof option !== 'object' || option === null || Array.isArray(option)) {
+  if (!isObject(option)) {
     throw new AppError(`${position} must be an object`, 400);
   }
   const fields = option as Record<string, unknown>;
@@ -295,7 +280,7 @@ export const parseFeatureWeaponMastery = async (
   raw: unknown,
   { systemId, columns }: FeatureOwnerContext
 ): Promise<FeatureWeaponMasteryInput> => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('weaponMastery must be { count, categories, kind? } or null', 400);
   }
   const { count, categories, kind } = raw as Record<string, unknown>;

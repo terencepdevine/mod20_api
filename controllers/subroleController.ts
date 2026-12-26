@@ -4,17 +4,17 @@ import { parseSubroleInput, SubroleSaveData } from '../utils/subroleInput';
 import { assertNoSharedPowerSystems } from '../utils/castingInput';
 import { prunePowerListsForSubrole, removeFromPowerLists } from '../utils/powerLists';
 import { assertNotInPowerGrantFilters } from '../utils/powerGrantRefs';
-import { toSlug } from '../utils/slug';
 
 const Subrole = require('../models/subroleModel');
 const Role = require('../models/roleModel');
 const Feature = require('../models/featureModel');
-const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 import { routeParam } from '../utils/routeParams';
+import { assertNameFree, findSystem } from '../utils/parse';
+import { inTransaction } from '../utils/transaction';
 
 // Subrole routes are nested under /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles
 
@@ -24,8 +24,7 @@ import { routeParam } from '../utils/routeParams';
  * or role doesn't exist.
  */
 const findRole = async (req: Request) => {
-  const system = await System.findOne({ slug: req.params.systemSlug }, '_id gameplay.maxLevel', { skipPopulation: true });
-  if (!system) throw new AppError('No system found with that slug', 404);
+  const system = await findSystem<{ _id: Types.ObjectId; gameplay: { maxLevel: number } }>(req, '_id gameplay.maxLevel');
 
   const role = await Role.findOne(
     { slug: req.params.sectionSlug, system: system._id },
@@ -62,23 +61,9 @@ const subroleFilter = (role: { _id: unknown }, subroleSlug: string) => ({
   slug: subroleSlug
 });
 
-/**
- * Throws a 400 when another subrole of the role already has a name with the
- * same slug (the { role, slug } unique index would refuse it less clearly)
- */
-const assertNameFree = async (
-  role: { _id: Types.ObjectId; name: string },
-  name: string | undefined,
-  exceptId?: Types.ObjectId
-) => {
-  if (name === undefined) return;
-  const clash = await Subrole.findOne(
-    { role: role._id, slug: toSlug(name), ...(exceptId && { _id: { $ne: exceptId } }) },
-    'name',
-    { skipPopulation: true }
-  );
-  if (clash) throw new AppError(`"${role.name}" already has a subrole named "${clash.name}"`, 400);
-};
+// A 400 when another subrole of the role already has a name with the same slug
+const assertSubroleNameFree = (role: { _id: Types.ObjectId; name: string }, name: unknown, exceptId?: Types.ObjectId) =>
+  assertNameFree(Subrole, { role: role._id }, name, 'a subrole', exceptId, `"${role.name}"`);
 
 const SUBROLE_LIST: ListOptions = { sortFields: { name: 'name' }, defaultSort: { name: 1 } };
 
@@ -126,7 +111,7 @@ exports.createSubrole = catchAsync(async (req: Request, res: Response) => {
   // The role and system always come from the URL, never the request body
   const { role, maxLevel } = await findRole(req);
   const data = await parseForRole(req, role, maxLevel, false);
-  await assertNameFree(role, data.name);
+  await assertSubroleNameFree(role, data.name);
   const created = await Subrole.create({ ...data, role: role._id, system: role.system });
 
   // Re-fetch so the response is the populated SubroleType shape
@@ -143,7 +128,7 @@ exports.updateSubrole = catchAsync(async (req: Request, res: Response, next: Nex
       skipPopulation: true
     });
     if (!stored) return next(new AppError('No subrole found with that slug for this role', 404));
-    await assertNameFree(role, data.name, stored._id);
+    await assertSubroleNameFree(role, data.name, stored._id);
   }
 
   const subrole = await Subrole.findOneAndUpdate(subroleFilter(role, routeParam(req, 'subroleSlug')), data, {
@@ -171,13 +156,15 @@ exports.deleteSubrole = catchAsync(async (req: Request, res: Response, next: Nex
     label: `the subrole "${found.name}"`
   });
 
-  const subrole = await Subrole.findOneAndDelete({ _id: found._id }, { skipPopulation: true });
-  if (!subrole) return next(new AppError('No subrole found with that slug for this role', 404));
-
-  await Promise.all([
-    Feature.deleteMany({ entity: subrole._id, entityType: 'Subrole' }),
-    removeFromPowerLists({ subroleIds: [subrole._id] })
-  ]);
+  // The subrole and its features, all or nothing
+  const deleted = await inTransaction(async (session) => {
+    const subrole = await Subrole.findOneAndDelete({ _id: found._id }, { session, skipPopulation: true });
+    if (!subrole) return false;
+    await Feature.deleteMany({ entity: subrole._id, entityType: 'Subrole' }, { session });
+    await removeFromPowerLists({ subroleIds: [subrole._id] }, session);
+    return true;
+  });
+  if (!deleted) return next(new AppError('No subrole found with that slug for this role', 404));
 
   sendDeleted(res);
 });

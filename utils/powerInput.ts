@@ -20,6 +20,7 @@ import { parseRichText } from './richText';
 import { isHexId } from './objectId';
 
 import { atField, FieldErrors } from './fieldErrors';
+import { asObject, distinctIds, text, wholeNumber, type Fields } from './parse';
 
 const AppError = require('./appError');
 
@@ -105,35 +106,6 @@ export interface PowerChanges {
   $unset: Record<string, ''>;
 }
 
-type Fields = Record<string, unknown>;
-
-const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
-
-const asObject = (raw: unknown, label: string): Fields => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
-  return raw as Fields;
-};
-
-const whole = (value: unknown, min: number, max: number, label: string): number => {
-  if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) {
-    throw new AppError(`${label} must be a whole number from ${min} to ${max}`, 400);
-  }
-  return value as number;
-};
-
-const text = (value: unknown, max: number, label: string): string => {
-  const trimmed = typeof value === 'string' ? value.trim() : '';
-  if (!trimmed || trimmed.length > max) throw new AppError(`${label} must have 1 to ${max} characters`, 400);
-  return trimmed;
-};
-
-const idList = (value: unknown, label: string): string[] => {
-  if (!Array.isArray(value) || !value.every(isId) || new Set(value).size !== value.length) {
-    throw new AppError(`${label} must be a list of distinct ids`, 400);
-  }
-  return value;
-};
-
 /** A list item of the system's kind, with its fields (a time unit's timeKind, a shape's measurements) */
 const findListItem = async (
   systemId: Types.ObjectId,
@@ -142,7 +114,7 @@ const findListItem = async (
   label: string
 ): Promise<{ _id: Types.ObjectId; name: string; timeKind?: TimeUnitKind; measurements?: AreaMeasurement[] }> => {
   const SystemListItem = require('../models/systemListItemModel');
-  const item = isId(id)
+  const item = isHexId(id)
     ? await SystemListItem.findOne({ _id: id, system: systemId, kind }, 'name timeKind measurements').lean()
     : null;
   if (!item) throw new AppError(`${label} must be one of this system's ${kind}`, 400);
@@ -150,7 +122,7 @@ const findListItem = async (
 };
 
 const assertListItems = async (systemId: Types.ObjectId, kind: SystemListKind, raw: unknown, label: string) => {
-  const ids = idList(raw, label);
+  const ids = distinctIds(raw, label);
   if (!ids.length) return ids;
   const SystemListItem = require('../models/systemListItemModel');
   if ((await SystemListItem.countDocuments({ _id: { $in: ids }, system: systemId, kind })) !== ids.length) {
@@ -175,14 +147,14 @@ const parseLists = async (
   const problems = new FieldErrors();
   if (input.roles !== undefined) {
     await problems.check('roles', async () => {
-      const ids = idList(input.roles, 'roles');
+      const ids = distinctIds(input.roles, 'roles');
       const found = await Role.countDocuments({ _id: { $in: ids }, system: systemId, 'casting.powerSystem': powerSystem._id });
       if (found !== ids.length) throw new AppError(`roles must be this system's roles that cast with ${powerSystem.name}`, 400);
       changes.$set.roles = ids;
     });
   }
   if (input.subroles !== undefined) await problems.check('subroles', async () => {
-    const ids = idList(input.subroles, 'subroles');
+    const ids = distinctIds(input.subroles, 'subroles');
     const subroles: Array<{ _id: Types.ObjectId; role: Types.ObjectId; casting: Array<{ powerSystem: Types.ObjectId }> }> =
       await Subrole.find({ _id: { $in: ids }, system: systemId }, 'role casting.powerSystem', { skipPopulation: true }).lean();
     const castingRoles = new Set(
@@ -212,7 +184,7 @@ const isBlank = (value: unknown) => value === undefined || value === null || val
  */
 const parseCastingTime = async (raw: unknown, systemId: Types.ObjectId) => {
   const input = asObject(raw, 'castingTime');
-  const amount = whole(input.amount, 1, POWER_AMOUNT_MAX, 'castingTime.amount');
+  const amount = wholeNumber(input.amount, 1, POWER_AMOUNT_MAX, 'castingTime.amount');
   const unit = await findListItem(systemId, 'time-units', input.unit, 'castingTime.unit');
   if (unit.timeKind === 'length') {
     if (!isBlank(input.trigger)) throw new AppError(`castingTime.trigger is for actions and reactions, not ${unit.name}`, 400);
@@ -234,7 +206,7 @@ const parseRange = (raw: unknown, units: SystemUnits) => {
     if (!isBlank(input.distance) || !isBlank(input.unit)) throw new AppError('range.distance and unit are only for a distance range', 400);
     return { type };
   }
-  const distance = whole(input.distance, 1, POWER_DISTANCE_MAX, 'range.distance');
+  const distance = wholeNumber(input.distance, 1, POWER_DISTANCE_MAX, 'range.distance');
   const unit = input.unit as PowerRangeUnit;
   if (!RANGE_UNITS.includes(unit)) throw new AppError('range.unit must be "distance" or "longDistance"', 400);
   if (unit === 'longDistance' && !units.longDistance) {
@@ -254,7 +226,7 @@ const parseArea = async (raw: unknown, systemId: Types.ObjectId) => {
   const measurements: Partial<Record<AreaMeasurement, number>> = {};
   for (const measurement of needed) {
     measurements[measurement] = atField(`measurements.${measurement}`, () =>
-      whole(input[measurement], 1, POWER_DISTANCE_MAX, `A ${shape.name}'s ${measurement}`)
+      wholeNumber(input[measurement], 1, POWER_DISTANCE_MAX, `A ${shape.name}'s ${measurement}`)
     );
   }
   return { shape: shape._id.toString(), measurements };
@@ -262,7 +234,7 @@ const parseArea = async (raw: unknown, systemId: Types.ObjectId) => {
 
 /** Dice ("8d6": 1 to 99 dice of 2 to 100 sides) or a flat number (1 to 999) */
 const parseDice = (value: unknown, label: string): string | number => {
-  if (typeof value === 'number') return whole(value, 1, FLAT_AMOUNT_MAX, label);
+  if (typeof value === 'number') return wholeNumber(value, 1, FLAT_AMOUNT_MAX, label);
   const match = typeof value === 'string' ? /^(\d+)d(\d+)$/.exec(value.trim()) : null;
   const count = Number(match?.[1]);
   const sides = Number(match?.[2]);
@@ -323,7 +295,7 @@ const parseEffects = async (raw: unknown, systemId: Types.ObjectId, maxLevel: nu
               atField(String(stepIndex), () => {
                 const values = asObject(step, `${position}: atLevels ${stepIndex + 1}`);
                 const level = atField('level', () =>
-                  whole(values.level, previous + 1, maxLevel, `${position}: each atLevels level (ascending, up to the max level)`)
+                  wholeNumber(values.level, previous + 1, maxLevel, `${position}: each atLevels level (ascending, up to the max level)`)
                 );
                 previous = level;
                 return { level, dice: atField('dice', () => parseDice(values.dice, `${position}: atLevels dice`)) };
@@ -351,7 +323,7 @@ const parseDuration = async (raw: unknown, systemId: Types.ObjectId, powerSystem
     if (input.amount !== undefined || input.unit !== undefined) throw new AppError('duration amount and unit are only for a time duration', 400);
     return { type, concentration };
   }
-  const amount = whole(input.amount, 1, POWER_AMOUNT_MAX, 'duration.amount');
+  const amount = wholeNumber(input.amount, 1, POWER_AMOUNT_MAX, 'duration.amount');
   const unit = await findListItem(systemId, 'time-units', input.unit, 'duration.unit');
   if (unit.timeKind !== 'length') throw new AppError(`duration.unit must be a length of time, not ${unit.name}`, 400);
   return { type, amount, unit: unit._id.toString(), concentration };
@@ -363,7 +335,7 @@ const parseComponents = (raw: unknown, system: SystemContext, powerSystem: Power
 
   return raw.map((entry: unknown, index: number): StoredComponentUse => {
     const input = asObject(entry, `Component ${index + 1}`);
-    const component = powerSystem.components.find((item) => isId(input.component) && item._id.equals(input.component));
+    const component = powerSystem.components.find((item) => isHexId(input.component) && item._id.equals(input.component));
     if (!component) throw new AppError(`Component ${index + 1} must be one of ${powerSystem.name}'s components`, 400);
     if (seen.has(component._id.toString())) throw new AppError(`${component.name} is listed twice`, 400);
     seen.add(component._id.toString());
@@ -376,8 +348,8 @@ const parseComponents = (raw: unknown, system: SystemContext, powerSystem: Power
     if (input.cost !== undefined && input.cost !== null) {
       if (!component.hasCost) throw new AppError(`${component.name} has no cost`, 400);
       const cost = asObject(input.cost, `${component.name}: cost`);
-      const amount = whole(cost.amount, 1, COMPONENT_COST_MAX, `${component.name}: cost.amount`);
-      const currency = system.gameplay.currencies.find((item) => isId(cost.currency) && item._id.equals(cost.currency));
+      const amount = wholeNumber(cost.amount, 1, COMPONENT_COST_MAX, `${component.name}: cost.amount`);
+      const currency = system.gameplay.currencies.find((item) => isHexId(cost.currency) && item._id.equals(cost.currency));
       if (!currency) throw new AppError(`${component.name}: cost must be in one of this system's currencies`, 400);
       use.cost = { amount, currency: currency._id.toString() };
     }
@@ -453,7 +425,7 @@ export const parsePowerInput = async (
   required('tier');
   if (has('tier')) {
     await problems.check('tier', () => {
-      const tier = whole(input.tier, 0, powerSystem.maxTier, 'tier');
+      const tier = wholeNumber(input.tier, 0, powerSystem.maxTier, 'tier');
       if (tier === 0 && !powerSystem.labels.tierZero) throw new AppError(`${powerSystem.name} has no tier 0`, 400);
       changes.$set.tier = tier;
     });
@@ -461,7 +433,7 @@ export const parsePowerInput = async (
 
   if (has('category')) {
     await problems.check('category', () => {
-      const category = powerSystem.categories.find((item) => isId(input.category) && item._id.equals(input.category));
+      const category = powerSystem.categories.find((item) => isHexId(input.category) && item._id.equals(input.category));
       if (!category) throw new AppError(`category must be one of ${powerSystem.name}'s categories`, 400);
       changes.$set.category = category._id.toString();
     });
@@ -509,7 +481,7 @@ export const parsePowerInput = async (
       if (!powerSystem.resourceTables.some((table) => table.kind === 'pool' || table.kind === 'capacity')) {
         throw new AppError(`${powerSystem.name} has no pool or capacity tables, so powers have no resource cost`, 400);
       }
-      changes.$set.resourceCost = whole(input.resourceCost, 0, POWER_AMOUNT_MAX, 'resourceCost');
+      changes.$set.resourceCost = wholeNumber(input.resourceCost, 0, POWER_AMOUNT_MAX, 'resourceCost');
     });
   }
 
@@ -535,7 +507,7 @@ export const parsePowerInput = async (
   } else if (has('savingThrow')) {
     await problems.check('savingThrow', async () => {
       const Ability = require('../models/abilityModel');
-      if (!isId(input.savingThrow) || !(await Ability.exists({ _id: input.savingThrow, system: systemId }))) {
+      if (!isHexId(input.savingThrow) || !(await Ability.exists({ _id: input.savingThrow, system: systemId }))) {
         throw new AppError("savingThrow must be one of this system's abilities, or null", 400);
       }
       changes.$set.savingThrow = input.savingThrow;

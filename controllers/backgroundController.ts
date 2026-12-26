@@ -2,7 +2,6 @@ import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
 import { BackgroundChanges, parseBackgroundInput } from '../utils/backgroundInput';
 import { findSystemId } from '../utils/systemScope';
-import { toSlug } from '../utils/slug';
 
 const Background = require('../models/backgroundModel');
 const Feature = require('../models/featureModel');
@@ -11,6 +10,8 @@ const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 import { routeParam } from '../utils/routeParams';
+import { assertNameFree } from '../utils/parse';
+import { inTransaction } from '../utils/transaction';
 
 // Background routes are nested under /api/v1/systems/:systemSlug/backgrounds
 
@@ -19,21 +20,6 @@ const backgroundFilter = (systemId: Types.ObjectId, backgroundSlug: string) => (
   slug: backgroundSlug
 });
 const notFound = () => new AppError('No background found with that slug in this system', 404);
-
-/**
- * Throws a 400 when another background of the system already has a name with
- * the same slug (the { slug, system } unique index would refuse it less
- * clearly)
- */
-const assertNameFree = async (systemId: Types.ObjectId, name: string | undefined, exceptId?: Types.ObjectId) => {
-  if (name === undefined) return;
-  const clash = await Background.findOne(
-    { system: systemId, slug: toSlug(name), ...(exceptId && { _id: { $ne: exceptId } }) },
-    'name',
-    { skipPopulation: true }
-  );
-  if (clash) throw new AppError(`This system already has a background named "${clash.name}"`, 400);
-};
 
 // A Mongo update for parsed input; $unset only when something is cleared
 const toUpdate = ({ $set, $unset }: BackgroundChanges) => ({ $set, ...(Object.keys($unset).length && { $unset }) });
@@ -91,7 +77,7 @@ exports.createBackground = catchAsync(async (req: Request, res: Response) => {
   // The system always comes from the URL, never the request body
   const systemId = await findSystemId(req);
   const { $set } = await parseBackgroundInput(req.body, systemId);
-  await assertNameFree(systemId, $set.name);
+  await assertNameFree(Background, { system: systemId }, $set.name, 'a background');
   const created = await Background.create({ ...$set, system: systemId });
 
   // Re-fetch so the response is the populated BackgroundType shape
@@ -112,7 +98,7 @@ exports.updateBackground = catchAsync(async (req: Request, res: Response, next: 
   const changes = await parseBackgroundInput(req.body, systemId, {
     startingEquipmentOptionIds: stored.startingEquipment?.options.map((option) => option._id.toString()) ?? []
   });
-  await assertNameFree(systemId, changes.$set.name, stored._id);
+  await assertNameFree(Background, { system: systemId }, changes.$set.name, 'a background', stored._id);
 
   const background = await Background.findOneAndUpdate(filter, toUpdate(changes), {
     returnDocument: 'after',
@@ -133,10 +119,11 @@ exports.deleteBackground = catchAsync(async (req: Request, res: Response, next: 
   );
   if (!background) return next(notFound());
 
-  await Promise.all([
-    Background.deleteOne({ _id: background._id }),
-    Feature.deleteMany({ entity: background._id, entityType: 'Background' })
-  ]);
+  // The background and its features, all or nothing
+  await inTransaction(async (session) => {
+    await Background.deleteOne({ _id: background._id }, { session });
+    await Feature.deleteMany({ entity: background._id, entityType: 'Background' }, { session });
+  });
 
   sendDeleted(res);
 });

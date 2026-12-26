@@ -25,6 +25,7 @@ import { parseRichText } from './richText';
 import { isHexId } from './objectId';
 
 import { FieldErrors } from './fieldErrors';
+import { asObject, text, wholeNumber, type Fields } from './parse';
 
 const AppError = require('./appError');
 
@@ -127,32 +128,9 @@ export interface StoredPowerSystem {
   multiclassTable: Types.ObjectId | null;
 }
 
-type Fields = Record<string, unknown>;
-
-const asObject = (raw: unknown, label: string): Fields => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
-  return raw as Fields;
-};
-
 const asBoolean = (value: unknown, label: string): boolean => {
   if (typeof value !== 'boolean') throw new AppError(`${label} must be true or false`, 400);
   return value;
-};
-
-const isWhole = (value: unknown, min: number, max: number): value is number =>
-  Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
-
-const wholeNumber = (value: unknown, min: number, max: number, label: string): number => {
-  if (!isWhole(value, min, max)) throw new AppError(`${label} must be a whole number from ${min} to ${max}`, 400);
-  return value;
-};
-
-const text = (value: unknown, max: number, label: string, min = 1): string => {
-  const trimmed = typeof value === 'string' ? value.trim() : '';
-  if (trimmed.length < min || trimmed.length > max) {
-    throw new AppError(`${label} must have ${min} to ${max} characters`, 400);
-  }
-  return trimmed;
 };
 
 const label = (value: unknown, name: string) => text(value, LABEL_MAX_LENGTH, name);

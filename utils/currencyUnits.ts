@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { SystemLongDistanceUnit, SystemUnit, SystemUnits } from '@mod20/types';
 import { findItemsInUse, ItemReference } from './systemListRefs';
+import { assertDistinct, isObject, isWhole, text } from './parse';
 
 const AppError = require('./appError');
 
@@ -64,22 +65,6 @@ export const CURRENCY_REFERENCES: ItemReference[] = [
   { modelName: 'Power', path: 'components.cost.currency', usedBy: 'powers (component costs)' }
 ];
 
-// A trimmed text of 1 to max characters, or a 400
-const requireText = (value: unknown, max: number, label: string): string => {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text || text.length > max) throw new AppError(`${label} must have 1 to ${max} characters`, 400);
-  return text;
-};
-
-// Throws a 400 unless the values are distinct, ignoring case
-const assertDistinct = (values: string[], label: string) => {
-  const seen = new Set<string>();
-  for (const value of values) {
-    if (seen.has(value.toLowerCase())) throw new AppError(`Two currencies have the ${label} "${value}"`, 400);
-    seen.add(value.toLowerCase());
-  }
-};
-
 /**
  * Validates a currencies save (SystemCurrencyInput[]) against the stored
  * ones: 1 to 10 currencies with names and abbreviations unique in the system
@@ -109,7 +94,7 @@ export const parseCurrencies = async (raw: unknown, stored: StoredCurrency[]): P
       if (keptIds.has(id)) throw new AppError(`${label} appears twice`, 400);
       keptIds.add(id);
     }
-    if (!Number.isInteger(value) || (value as number) < 1) {
+    if (!isWhole(value, 1)) {
       throw new AppError(`${label}: value must be a whole number of 1 or more`, 400);
     }
     if (display !== undefined && typeof display !== 'boolean') {
@@ -118,8 +103,8 @@ export const parseCurrencies = async (raw: unknown, stored: StoredCurrency[]): P
 
     const currency: StoredCurrency = {
       _id: typeof id === 'string' && id ? new Types.ObjectId(id) : new Types.ObjectId(),
-      name: requireText(name, CURRENCY_NAME_MAX_LENGTH, `${label}: name`),
-      abbreviation: requireText(abbreviation, ABBREVIATION_MAX_LENGTH, `${label}: abbreviation`),
+      name: text(name, CURRENCY_NAME_MAX_LENGTH, `${label}: name`),
+      abbreviation: text(abbreviation, ABBREVIATION_MAX_LENGTH, `${label}: abbreviation`),
       value: value as number
     };
     if (display) {
@@ -129,8 +114,11 @@ export const parseCurrencies = async (raw: unknown, stored: StoredCurrency[]): P
     return currency;
   });
 
-  assertDistinct(currencies.map((currency) => currency.name), 'name');
-  assertDistinct(currencies.map((currency) => currency.abbreviation), 'abbreviation');
+  assertDistinct(currencies.map((currency) => currency.name), (name) => `Two currencies have the name "${name}"`);
+  assertDistinct(
+    currencies.map((currency) => currency.abbreviation),
+    (abbreviation) => `Two currencies have the abbreviation "${abbreviation}"`
+  );
   if (Math.min(...currencies.map((currency) => currency.value)) !== 1) {
     throw new AppError('The smallest currency must have a value of 1 (other values count it)', 400);
   }
@@ -147,12 +135,12 @@ export const parseCurrencies = async (raw: unknown, stored: StoredCurrency[]): P
 
 // A unit's fields sent, each merged over the stored one (all needed for a new unit)
 const parseUnit = (raw: unknown, stored: Partial<SystemUnit>, label: string): SystemUnit => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError(`${label} must be { name, plural, abbreviation }`, 400);
   }
   const input = raw as Record<string, unknown>;
   const field = (key: 'name' | 'plural' | 'abbreviation', max: number) =>
-    input[key] === undefined && stored[key] ? stored[key]! : requireText(input[key], max, `${label}.${key}`);
+    input[key] === undefined && stored[key] ? stored[key]! : text(input[key], max, `${label}.${key}`);
   return {
     name: field('name', UNIT_NAME_MAX_LENGTH),
     plural: field('plural', UNIT_NAME_MAX_LENGTH),
@@ -164,7 +152,7 @@ const parseLongDistanceUnit = (raw: unknown, stored: Partial<SystemLongDistanceU
   const unit = parseUnit(raw, stored, 'units.longDistance');
   const { perDistance } = raw as Record<string, unknown>;
   const value = perDistance === undefined ? stored.perDistance : perDistance;
-  if (!Number.isInteger(value) || (value as number) < PER_DISTANCE_MIN || (value as number) > PER_DISTANCE_MAX) {
+  if (!isWhole(value, PER_DISTANCE_MIN, PER_DISTANCE_MAX)) {
     throw new AppError(
       `units.longDistance.perDistance must be a whole number from ${PER_DISTANCE_MIN} to ${PER_DISTANCE_MAX}`,
       400,
@@ -193,7 +181,7 @@ export const parseUnits = (raw: unknown, stored: Partial<SystemUnits> = {}): Sys
         weight: stored.weight!
       };
   if (raw === undefined) return current;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('units must be { distance, longDistance, weight }', 400);
   }
   const { distance, longDistance, weight } = raw as Record<string, unknown>;

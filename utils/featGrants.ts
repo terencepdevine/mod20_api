@@ -1,22 +1,12 @@
 import { Types } from 'mongoose';
 import { FeatGrantInput } from '@mod20/types';
 import { parseScalingAmount, AmountColumn } from './scalingAmount';
-import { isHexId } from './objectId';
+import { idList, isObject } from './parse';
 
 const AppError = require('./appError');
 
 export const MAX_FEAT_GRANTS = 5;
 const MAX_GRANT_FEATS = 20;
-
-const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
-
-// Distinct ids, at most max
-const idList = (value: unknown, label: string): string[] => {
-  if (!Array.isArray(value) || !value.every(isId)) throw new AppError(`${label} must be a list of ids`, 400);
-  if (new Set(value).size !== value.length) throw new AppError(`${label} lists something twice`, 400);
-  if (value.length > MAX_GRANT_FEATS) throw new AppError(`${label} can have at most ${MAX_GRANT_FEATS} entries`, 400);
-  return value;
-};
 
 /**
  * Validates feat grants (FeatGrantInput) for anything that grants feats
@@ -42,15 +32,15 @@ export const parseFeatGrants = async (
 
   for (const [index, rawGrant] of raw.entries()) {
     const position = `${label}: feat grant ${index + 1}`;
-    if (!rawGrant || typeof rawGrant !== 'object' || Array.isArray(rawGrant)) {
+    if (!isObject(rawGrant)) {
       throw new AppError(`${position} must be { type, ... }`, 400);
     }
     const { type, feats, count, categories } = rawGrant as Record<string, unknown>;
     if (type !== 'fixed' && type !== 'choice') throw new AppError(`${position}: type must be "fixed" or "choice"`, 400);
 
-    const featIds = feats === undefined || feats === null ? [] : idList(feats, `${position}: feats`);
+    const featIds = feats === undefined || feats === null ? [] : idList(feats, `${position}: feats`, MAX_GRANT_FEATS);
     const categoryIds =
-      type === 'fixed' || categories === undefined || categories === null ? [] : idList(categories, `${position}: categories`);
+      type === 'fixed' || categories === undefined || categories === null ? [] : idList(categories, `${position}: categories`, MAX_GRANT_FEATS);
 
     if (type === 'fixed' && !featIds.length) throw new AppError(`${position} needs at least one feat`, 400);
     if (type === 'choice' && !featIds.length && !categoryIds.length) {

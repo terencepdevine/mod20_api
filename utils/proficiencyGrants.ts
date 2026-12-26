@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { ExpertiseCategory, ProficiencyCategory, ProficiencyGrantInput, SystemListKind } from '@mod20/types';
 import { isHexId } from './objectId';
+import { isWhole } from './parse';
 
 const Skill = require('../models/skillModel');
 const Language = require('../models/languageModel');
@@ -139,7 +140,7 @@ export const parseProficiencyGrants = async (
       found.forEach((option) => granted.add(option._id.toString()));
       grants.push({ category, type, options: ids as string[], ...extras });
     } else if (type === 'choice') {
-      if (!Number.isInteger(count) || (count as number) < 1) {
+      if (!isWhole(count, 1)) {
         throw new AppError(`${label}: a choice needs a whole count of at least 1`, 400);
       }
       if (ids.length && (count as number) >= ids.length) {

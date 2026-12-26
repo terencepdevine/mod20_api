@@ -12,9 +12,11 @@
     "debug": "ndb dist/mod20_api/server.js",
     "test": "npm run build && node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js --watch",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json",
+    "migrate": "node scripts/migrate.js",
+    "migrate:mark": "node scripts/migrate.js --mark"
   },
-  "author": "Jonas Schmedtmann",
+  "author": "Terence Devine",
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^3.0.3",

@@ -9,6 +9,7 @@ import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
 
 import { FieldErrors } from './fieldErrors';
+import { type Fields } from './parse';
 
 const AppError = require('./appError');
 
@@ -35,8 +36,6 @@ export interface BackgroundChanges {
   };
   $unset: { abilityScoreIncrease?: ''; startingEquipment?: ''; backgroundImageId?: '' };
 }
-
-type Fields = Record<string, unknown>;
 
 /**
  * Validates a background create or update body (BackgroundInput) against its
