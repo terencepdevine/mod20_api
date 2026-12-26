@@ -245,11 +245,10 @@ exports.deleteImage = catchAsync(
       return next(new AppError(`"${image.originalName}" can't be deleted: it is used by ${users.join('; ')}`, 400));
     }
 
-    // Remove the original and all resized versions from the filesystem
-    await removeImageFiles(image.filename);
-
-    // Remove from database
+    // The record first: if that fails, the files it points at are still there
     await Image.findByIdAndDelete(req.params.id);
+    // Then the original and all resized versions
+    await removeImageFiles(image.filename);
 
     sendDeleted(res);
   }

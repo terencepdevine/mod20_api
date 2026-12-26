@@ -2,7 +2,6 @@ import { Request, Response, NextFunction } from 'express';
 import { Types } from 'mongoose';
 import { parsePowerInput, PowerChanges, PowerSystemContext, StoredPower } from '../utils/powerInput';
 import { findSystemId } from '../utils/systemScope';
-import { toSlug } from '../utils/slug';
 import { isHexId } from '../utils/objectId';
 import { findItemsInUse } from '../utils/systemListRefs';
 import { powerGrantReferences } from '../utils/powerGrantRefs';
@@ -17,6 +16,7 @@ const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, queryBoolean, queryText, sendListResult } from '../utils/listQuery';
 import { routeParam } from '../utils/routeParams';
+import { assertNameFree } from '../utils/parse';
 
 // Power routes are nested under /api/v1/systems/:systemSlug/powers
 
@@ -33,20 +33,6 @@ const findPowerSystem = async (systemId: Types.ObjectId, id: unknown): Promise<P
       : null;
   if (!powerSystem) throw new AppError("A power must have a powerSystem: one of this system's power systems", 400, 'powerSystem');
   return powerSystem;
-};
-
-/**
- * Throws a 400 when another power of the game system already has a name
- * with the same slug
- */
-const assertNameFree = async (systemId: Types.ObjectId, name: unknown, exceptId?: Types.ObjectId) => {
-  if (typeof name !== 'string') return;
-  const clash = await Power.findOne(
-    { system: systemId, slug: toSlug(name), ...(exceptId && { _id: { $ne: exceptId } }) },
-    'name',
-    { skipPopulation: true }
-  );
-  if (clash) throw new AppError(`This system already has a power named "${clash.name}"`, 400);
 };
 
 // A Mongo update for parsed input; $unset only when something is cleared
@@ -232,7 +218,7 @@ exports.createPower = catchAsync(async (req: Request, res: Response) => {
   const systemId = await findSystemId(req);
   const powerSystem = await findPowerSystem(systemId, req.body?.powerSystem);
   const changes = await parsePowerInput(req.body, systemId, powerSystem);
-  await assertNameFree(systemId, changes.$set.name);
+  await assertNameFree(Power, { system: systemId }, changes.$set.name, 'a power');
   const created = await Power.create({ ...changes.$set, powerSystem: powerSystem._id, system: systemId });
 
   // Re-fetch so the response is the populated PowerType shape
@@ -253,7 +239,7 @@ exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextF
 
   const powerSystem = await findPowerSystem(systemId, stored.powerSystem.toString());
   const changes = await parsePowerInput(req.body, systemId, powerSystem, stored);
-  await assertNameFree(systemId, changes.$set.name, stored._id);
+  await assertNameFree(Power, { system: systemId }, changes.$set.name, 'a power', stored._id);
 
   const power = await Power.findOneAndUpdate(filter, toUpdate(changes), { returnDocument: 'after', runValidators: true });
   if (!power) return next(notFound());

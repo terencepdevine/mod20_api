@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { ClientSession, Types } from 'mongoose';
 
 const Power = require('../models/powerModel');
 const Subrole = require('../models/subroleModel');
@@ -8,18 +8,22 @@ type CastingOwner = { casting?: Array<{ powerSystem: Types.ObjectId | string }> 
 const castingIds = (owner: CastingOwner | null | undefined): Types.ObjectId[] =>
   (owner?.casting ?? []).map((entry) => new Types.ObjectId(entry.powerSystem.toString()));
 
-/** Takes deleted roles and subroles off every power list */
-export const removeFromPowerLists = async ({
-  roleIds = [],
-  subroleIds = []
-}: {
-  roleIds?: Types.ObjectId[];
-  subroleIds?: Types.ObjectId[];
-}): Promise<void> => {
+/** Takes deleted roles and subroles off every power list (in the session's transaction) */
+export const removeFromPowerLists = async (
+  {
+    roleIds = [],
+    subroleIds = []
+  }: {
+    roleIds?: Types.ObjectId[];
+    subroleIds?: Types.ObjectId[];
+  },
+  session: ClientSession
+): Promise<void> => {
   if (!roleIds.length && !subroleIds.length) return;
   await Power.updateMany(
     { $or: [{ roles: { $in: roleIds } }, { subroles: { $in: subroleIds } }] },
-    { $pull: { roles: { $in: roleIds }, subroles: { $in: subroleIds } } }
+    { $pull: { roles: { $in: roleIds }, subroles: { $in: subroleIds } } },
+    { session }
   );
 };
 

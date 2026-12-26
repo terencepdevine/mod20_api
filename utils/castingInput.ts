@@ -11,6 +11,7 @@ import { assertRecharge } from './featureInput';
 import { parseRichText } from './richText';
 import { isHexId } from './objectId';
 import { FieldErrors } from './fieldErrors';
+import { asObject, isWhole } from './parse';
 
 const AppError = require('./appError');
 
@@ -41,15 +42,6 @@ interface PowerSystemRulesDoc {
   rules: PowerSystemRules;
   resourceTables: Array<{ _id: Types.ObjectId; name: string }>;
 }
-
-type Fields = Record<string, unknown>;
-
-const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
-
-const asObject = (raw: unknown, label: string): Fields => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError(`${label} must be an object`, 400);
-  return raw as Fields;
-};
 
 /**
  * Validates a role's or subrole's casting (PowerCastingInput[]) and returns
@@ -90,7 +82,7 @@ export const parseCasting = async (
   for (const [index, entry] of raw.entries()) {
     const parsed = await problems.check(String(index), async (): Promise<StoredCastingEntry> => {
       const input = asObject(entry, `${label}: casting ${index + 1}`);
-      const powerSystem = powerSystems.find((doc) => isId(input.powerSystem) && doc._id.equals(input.powerSystem));
+      const powerSystem = powerSystems.find((doc) => isHexId(input.powerSystem) && doc._id.equals(input.powerSystem));
       if (!powerSystem) {
         throw new AppError(`${label}: casting ${index + 1}: powerSystem must be one of this system's power systems`, 400, 'powerSystem');
       }
@@ -102,18 +94,18 @@ export const parseCasting = async (
       // The entry's fields, each checked on its own
       const fields = new FieldErrors();
       await fields.check('ability', async () => {
-        if (!isId(input.ability) || !(await Ability.exists({ _id: input.ability, system: systemId }))) {
+        if (!isHexId(input.ability) || !(await Ability.exists({ _id: input.ability, system: systemId }))) {
           throw new AppError(`${at}: ability must be one of this system's abilities`, 400);
         }
       });
       const startLevel = input.startLevel;
       await fields.check('startLevel', () => {
-        if (!Number.isInteger(startLevel) || (startLevel as number) < minLevel || (startLevel as number) > maxLevel) {
+        if (!isWhole(startLevel, minLevel, maxLevel)) {
           throw new AppError(`${at}: startLevel must be a whole number from ${minLevel} to ${maxLevel}`, 400);
         }
       });
       await fields.check('resourceTable', () => {
-        if (!isId(input.resourceTable) || !powerSystem.resourceTables.some((table) => table._id.equals(input.resourceTable as string))) {
+        if (!isHexId(input.resourceTable) || !powerSystem.resourceTables.some((table) => table._id.equals(input.resourceTable as string))) {
           throw new AppError(`${at}: resourceTable must be one of ${powerSystem.name}'s resource tables`, 400);
         }
       });
@@ -136,7 +128,7 @@ export const parseCasting = async (
                 throw new AppError(`${at}: changePrepared.when must be one of this system's recharges or levelUp`, 400, 'when');
               });
         const count = change.count;
-        if (count !== 'any' && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > CASTING_CHANGE_COUNT_MAX)) {
+        if (count !== 'any' && (!isWhole(count, 1, CASTING_CHANGE_COUNT_MAX))) {
           throw new AppError(`${at}: changePrepared.count must be "any" or a whole number from 1 to ${CASTING_CHANGE_COUNT_MAX}`, 400, 'count');
         }
         return { ...(recharge && { recharge }), count: count as PowerCastingChange<string>['count'] };
@@ -153,7 +145,7 @@ export const parseCasting = async (
 
       const focus = input.focus ?? [];
       await fields.check('focus', async () => {
-        if (!Array.isArray(focus) || !focus.every(isId) || new Set(focus).size !== focus.length) {
+        if (!Array.isArray(focus) || !focus.every(isHexId) || new Set(focus).size !== focus.length) {
           throw new AppError(`${at}: focus must be a list of distinct gear category ids`, 400);
         }
         if (!focus.length) return;

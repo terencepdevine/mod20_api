@@ -7,6 +7,7 @@ import { parseRichText } from './richText';
 import { isHexId } from './objectId';
 
 import { FieldErrors } from './fieldErrors';
+import { asObject, wholeNumber, type Fields } from './parse';
 
 const AppError = require('./appError');
 
@@ -102,25 +103,9 @@ export interface StoredEquipment {
   type: EquipmentKind;
 }
 
-type Fields = Record<string, unknown>;
-
-const asObject = (value: unknown, label: string): Fields => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new AppError(`${label} must be an object`, 400);
-  }
-  return value as Fields;
-};
-
 const asArray = (value: unknown, label: string, max: number): unknown[] => {
   if (!Array.isArray(value)) throw new AppError(`${label} must be a list`, 400);
   if (value.length > max) throw new AppError(`${label} can have at most ${max} entries`, 400);
-  return value;
-};
-
-const wholeNumber = (value: unknown, min: number, max: number, label: string): number => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new AppError(`${label} must be a whole number from ${min} to ${max}`, 400);
-  }
   return value;
 };
 

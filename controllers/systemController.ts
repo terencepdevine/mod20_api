@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import mongoose, { ClientSession, Types } from 'mongoose';
+import { ClientSession, Types } from 'mongoose';
 import { parseSystemInput } from '../utils/systemInput';
 import { atField } from '../utils/fieldErrors';
 import { TempKeys } from '../utils/tempKeys';
@@ -33,7 +33,8 @@ import { fitPowerSystemTables } from '../utils/powerSystemInput';
 import { parseSystemLanguages } from '../utils/languageInput';
 import { replaceSystemCollection } from '../utils/replaceSystemCollection';
 import { LANGUAGE_REFERENCES } from '../utils/systemListRefs';
-import { deleteSystemMedia } from '../utils/mediaFiles';
+import { deleteSystemMediaRecords, MediaFiles, removeMediaFiles } from '../utils/mediaFiles';
+import { inTransaction } from '../utils/transaction';
 import { getPluralLabel } from '../utils/systemLabels';
 import { fitRoleColumns, renameDistanceUnit } from '../utils/systemGameplay';
 import { assertNothingAboveLevel } from '../utils/levelLimits';
@@ -88,31 +89,35 @@ const prepareLanguages = async (
 };
 
 
+// Everything that belongs to a system (feat and background features are among
+// the system's features)
+const SYSTEM_DATA_MODELS = [
+  Role,
+  Subrole,
+  Race,
+  Ability,
+  Skill,
+  Language,
+  Feature,
+  Trait,
+  SystemListItem,
+  Track,
+  Equipment,
+  Feat,
+  Background,
+  PowerSystem,
+  Power
+];
+
 /**
- * Cascade delete all system-related data
+ * Deletes a system and everything that belongs to it in the session's
+ * transaction, and returns its media files to remove once that's saved
  */
-const cascadeDeleteSystemData = async (systemId: string): Promise<void> => {
-  // Delete all system-related data in parallel for better performance
-  await Promise.all([
-    Role.deleteMany({ system: systemId }),
-    Subrole.deleteMany({ system: systemId }),
-    Race.deleteMany({ system: systemId }),
-    Ability.deleteMany({ system: systemId }),
-    Skill.deleteMany({ system: systemId }),
-    Language.deleteMany({ system: systemId }),
-    Feature.deleteMany({ system: systemId }),
-    Trait.deleteMany({ system: systemId }),
-    SystemListItem.deleteMany({ system: systemId }),
-    Track.deleteMany({ system: systemId }),
-    Equipment.deleteMany({ system: systemId }),
-    // Feat and background features go with the system's features above
-    Feat.deleteMany({ system: systemId }),
-    Background.deleteMany({ system: systemId }),
-    PowerSystem.deleteMany({ system: systemId }),
-    Power.deleteMany({ system: systemId }),
-    // Image and Pdf records plus their files on disk
-    deleteSystemMedia(systemId)
-  ]);
+const deleteSystemData = async (systemId: Types.ObjectId, session: ClientSession): Promise<MediaFiles> => {
+  for (const Model of SYSTEM_DATA_MODELS) await Model.deleteMany({ system: systemId }, { session });
+  const files = await deleteSystemMediaRecords(systemId, session);
+  await System.deleteOne({ _id: systemId }, { session });
+  return files;
 };
 
 // =============================================================================
@@ -167,39 +172,45 @@ exports.createSystem = catchAsync(async (req: Request, res: Response) => {
   const systemId = new Types.ObjectId();
   const { set, gameplay } = await parseSystemInput(req.body, systemId, null);
 
-  const system = await System.create({
-    _id: systemId,
-    ...set,
-    introduction: set.introduction ?? {},
-    guide: {},
-    // Gameplay settings with their defaults (5e coins, feet and pounds, ...).
-    // The hit point ability, abilities, skills, languages and starting
-    // languages are seeded below; abilities and skills are edited through
-    // their own endpoints, languages through a system update.
-    gameplay: { ...gameplay, hitPointAbility: null, abilities: [], skills: [], languages: [], startingLanguages: [] }
-  });
+  // The system and everything seeded for it are saved together, so a failure
+  // can't leave a half-filled system
+  await inTransaction(async (session) => {
+    await new System({
+      _id: systemId,
+      ...set,
+      introduction: set.introduction ?? {},
+      guide: {},
+      // Gameplay settings with their defaults (5e coins, feet and pounds, ...).
+      // The hit point ability, abilities, skills, languages and starting
+      // languages are seeded below; abilities and skills are edited through
+      // their own endpoints, languages through a system update.
+      gameplay: { ...gameplay, hitPointAbility: null, abilities: [], skills: [], languages: [], startingLanguages: [] }
+    }).save({ session });
 
-  // Seed the system's lists (creature types, sizes, recharges, ...) with 5e defaults
-  const lists = await seedSystemLists(system._id);
+    // Seed the system's lists (creature types, sizes, recharges, ...) with 5e defaults
+    const lists = await seedSystemLists(systemId, session);
 
-  // Seed the 5e abilities and skills (edited at /systems/:slug/abilities and /skills)
-  await seedAbilitiesAndSkills(system._id);
+    // Seed the 5e abilities and skills (edited at /systems/:slug/abilities and /skills)
+    await seedAbilitiesAndSkills(systemId, session);
 
-  // Seed the 2024 languages in their categories (after the lists) and the
-  // starting languages
-  await seedLanguages(system._id);
+    // Seed the 2024 languages in their categories (after the lists) and the
+    // starting languages
+    await seedLanguages(systemId, session);
 
-  // Seed the 5e Spellcasting power system, its tables fitted to the max level
-  // and restored by the recharges just seeded
-  const recharges = lists.ids.recharges!;
-  await seedPowerSystems(system._id, gameplay.maxLevel, {
-    longRest: recharges.get(RECHARGE_LONG_REST)!,
-    shortRest: recharges.get(RECHARGE_SHORT_REST)!
+    // Seed the 5e Spellcasting power system, its tables fitted to the max level
+    // and restored by the recharges just seeded
+    const recharges = lists.ids.recharges!;
+    await seedPowerSystems(
+      systemId,
+      gameplay.maxLevel,
+      { longRest: recharges.get(RECHARGE_LONG_REST)!, shortRest: recharges.get(RECHARGE_SHORT_REST)! },
+      session
+    );
   });
 
   // Read it back: seeding wrote abilities, skills and languages straight to the database,
   // and the find hook populates everything the response needs
-  const created = await System.findById(system._id);
+  const created = await System.findById(systemId);
 
   sendItem(res, created, 201);
 });
@@ -248,27 +259,22 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
   // A new distance unit abbreviation is rewritten into distance columns too
   const oldDistanceUnit = existingSystem.gameplay?.units?.distance?.abbreviation;
   const newDistanceUnit = gameplaySettings.units.distance.abbreviation;
-  let system;
-  const session = await mongoose.startSession();
-  try {
-    await session.withTransaction(async () => {
-      if (saveLanguages) gameplayUpdate.languages = await saveLanguages(session);
-      system = await System.findOneAndUpdate(
-        { _id: existingSystem._id },
-        systemUpdates,
-        { returnDocument: 'after', runValidators: true, session }
-      );
-      if (maxLevelChanged) {
-        await fitRoleColumns(existingSystem._id, gameplaySettings.maxLevel, session);
-        await fitPowerSystemTables(existingSystem._id, gameplaySettings.maxLevel, session);
-      }
-      if (oldDistanceUnit && oldDistanceUnit !== newDistanceUnit) {
-        await renameDistanceUnit(existingSystem._id, oldDistanceUnit, newDistanceUnit, session);
-      }
-    });
-  } finally {
-    await session.endSession();
-  }
+  const system = await inTransaction(async (session) => {
+    if (saveLanguages) gameplayUpdate.languages = await saveLanguages(session);
+    const updated = await System.findOneAndUpdate(
+      { _id: existingSystem._id },
+      systemUpdates,
+      { returnDocument: 'after', runValidators: true, session }
+    );
+    if (maxLevelChanged) {
+      await fitRoleColumns(existingSystem._id, gameplaySettings.maxLevel, session);
+      await fitPowerSystemTables(existingSystem._id, gameplaySettings.maxLevel, session);
+    }
+    if (oldDistanceUnit && oldDistanceUnit !== newDistanceUnit) {
+      await renameDistanceUnit(existingSystem._id, oldDistanceUnit, newDistanceUnit, session);
+    }
+    return updated;
+  });
 
   sendItem(res, system);
 });
@@ -282,10 +288,10 @@ exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: Next
     return next(new AppError('No System found with that slug', 404));
   }
 
-  // Cascade delete all related data, then the system itself.
-  // Failures reach the global error handler with their real cause.
-  await cascadeDeleteSystemData(system._id);
-  await System.deleteOne({ _id: system._id });
+  // Its data, then the system itself, all or nothing; the files go once
+  // that's saved. Failures reach the global error handler with their real cause.
+  const files = await inTransaction((session) => deleteSystemData(system._id, session));
+  await removeMediaFiles(files);
 
   sendDeleted(res);
 });

@@ -107,11 +107,9 @@ exports.deletePdf = catchAsync(
       return next(new AppError(`"${pdf.originalName}" can't be deleted: it is used by ${users.join('; ')}`, 400));
     }
 
-    // Delete file from filesystem
-    await removePdfFile(pdf.filename);
-
-    // Delete from database
+    // The record first: if that fails, the file it points at is still there
     await Pdf.findByIdAndDelete(pdfId);
+    await removePdfFile(pdf.filename);
 
     sendDeleted(res);
   }

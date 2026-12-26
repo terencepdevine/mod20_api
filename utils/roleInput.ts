@@ -12,6 +12,7 @@ import { parseCasting, StoredCastingEntry } from './castingInput';
 import { atField, FieldErrors } from './fieldErrors';
 import { assignTempKeys, resolveTempKey, TempKeys } from './tempKeys';
 import { isHexId } from './objectId';
+import { isObject, isWhole } from './parse';
 
 const Ability = require('../models/abilityModel');
 const AppError = require('./appError');
@@ -115,9 +116,6 @@ const assertCountedColumnsStayNumeric = async (
   );
 };
 
-const isId = (value: unknown): value is string =>
-  typeof value === 'string' && isHexId(value);
-
 /**
  * Throws a 400 naming the field unless ids are distinct abilities of the
  * system.
@@ -130,7 +128,7 @@ const parseAbilityIds = async (
   const ids = Array.isArray(raw) ? raw : null;
   const valid =
     ids !== null &&
-    ids.every(isId) &&
+    ids.every(isHexId) &&
     new Set(ids).size === ids.length &&
     (await Ability.countDocuments({ _id: { $in: ids }, system: systemId })) === ids.length;
   if (!valid) {
@@ -145,7 +143,7 @@ const parseAbilityIds = async (
  * the set in messages, e.g. "primaryAbilities".
  */
 const parseAbilitySet = async (systemId: Types.ObjectId, raw: unknown, field: string): Promise<AbilitySet> => {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError(`${field} must be { abilities, mode }`, 400);
   }
   const { abilities, mode = 'any' } = raw as { abilities?: unknown; mode?: unknown };
@@ -241,7 +239,7 @@ export const parseRoleInput = async (
   if (has('subroleLevel')) {
     await problems.check('subroleLevel', () => {
       const level = input.subroleLevel;
-      if (!Number.isInteger(level) || (level as number) < 1 || (level as number) > maxLevel) {
+      if (!isWhole(level, 1, maxLevel)) {
         throw new AppError(`subroleLevel must be a whole number from 1 to ${maxLevel}`, 400);
       }
       data.subroleLevel = level as number;
@@ -261,7 +259,7 @@ export const parseRoleInput = async (
   if (has('multiclass')) {
     await problems.check('multiclass', async () => {
       const raw = input.multiclass;
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      if (!isObject(raw)) {
         throw new AppError('multiclass must be { prerequisites, proficiencies }', 400);
       }
       const { prerequisites, proficiencies } = raw as Record<string, unknown>;

@@ -4,6 +4,7 @@ import { defaultCurrencies, parseCurrencies, parseUnits, StoredCurrency } from '
 import { NewItem, parseStartingLanguages } from './proficiencyGrants';
 import { parseDistance } from './roleColumns';
 import { isHexId } from './objectId';
+import { isObject, isWhole } from './parse';
 
 const Ability = require('../models/abilityModel');
 const Role = require('../models/roleModel');
@@ -38,13 +39,13 @@ export const HIT_POINTS_FIXED_MAX = 999;
 export const DEFAULT_HIT_POINTS: SystemHitPoints = { firstLevel: 'max', perLevel: 'either' };
 
 export const isHitDie = (value: unknown): value is number =>
-  Number.isInteger(value) && (value as number) >= HIT_DIE_MIN && (value as number) <= HIT_DIE_MAX;
+  isWhole(value, HIT_DIE_MIN, HIT_DIE_MAX);
 
 export const isMulticlassScore = (value: unknown): value is number =>
-  Number.isInteger(value) && (value as number) >= MULTICLASS_SCORE_MIN && (value as number) <= MULTICLASS_SCORE_MAX;
+  isWhole(value, MULTICLASS_SCORE_MIN, MULTICLASS_SCORE_MAX);
 
 export const isProficiencyBonusValue =(value: unknown): value is number =>
-  Number.isInteger(value) && (value as number) >= PROFICIENCY_BONUS_MIN && (value as number) <= PROFICIENCY_BONUS_MAX;
+  isWhole(value, PROFICIENCY_BONUS_MIN, PROFICIENCY_BONUS_MAX);
 
 /**
  * Fits per-level values to maxLevel: extra levels repeat the last value (or
@@ -183,7 +184,7 @@ const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> =
     minimumScore: stored.minimumScore ?? DEFAULT_MULTICLASSING.minimumScore
   };
   if (raw === undefined) return settings;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('multiclassing must be { enabled, minimumScore }', 400);
   }
 
@@ -232,7 +233,7 @@ const parseHitPoints = (raw: unknown, stored: Partial<SystemHitPoints> = {}): Sy
     ...(stored.perLevelFixed !== undefined && stored.perLevelFixed !== null && { perLevelFixed: stored.perLevelFixed })
   };
   if (raw === undefined) return settings;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('hitPoints must be { firstLevel, perLevel, perLevelFixed? }', 400, 'hitPoints');
   }
   const { firstLevel, perLevel, perLevelFixed } = raw as Record<string, unknown>;
@@ -251,7 +252,7 @@ const parseHitPoints = (raw: unknown, stored: Partial<SystemHitPoints> = {}): Sy
   if (perLevelFixed === null) {
     delete settings.perLevelFixed;
   } else if (perLevelFixed !== undefined) {
-    if (!Number.isInteger(perLevelFixed) || (perLevelFixed as number) < 1 || (perLevelFixed as number) > HIT_POINTS_FIXED_MAX) {
+    if (!isWhole(perLevelFixed, 1, HIT_POINTS_FIXED_MAX)) {
       throw new AppError(`hitPoints.perLevelFixed must be a whole number from 1 to ${HIT_POINTS_FIXED_MAX}, or null`, 400, 'hitPoints.perLevelFixed');
     }
     settings.perLevelFixed = perLevelFixed as number;
@@ -292,7 +293,7 @@ export const parseGameplaySettings = async (
   let maxLevel = stored.maxLevel ?? DEFAULT_MAX_LEVEL;
   if (input.maxLevel !== undefined) {
     const value = input.maxLevel;
-    if (!Number.isInteger(value) || (value as number) < MAX_LEVEL_MIN || (value as number) > MAX_LEVEL_MAX) {
+    if (!isWhole(value, MAX_LEVEL_MIN, MAX_LEVEL_MAX)) {
       throw new AppError(`maxLevel must be a whole number from ${MAX_LEVEL_MIN} to ${MAX_LEVEL_MAX}`, 400);
     }
     maxLevel = value as number;

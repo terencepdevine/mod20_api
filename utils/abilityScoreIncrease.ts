@@ -1,18 +1,12 @@
 import { Types } from 'mongoose';
 import { AbilityScoreIncreaseInput } from '@mod20/types';
 import { isHexId } from './objectId';
+import { isObject, wholeNumber } from './parse';
 
 const AppError = require('./appError');
 
 export const MAX_ABILITY_SCORE_POINTS = 10;
 export const MAX_SCORE_MAXIMUM = 100;
-
-const wholeNumber = (value: unknown, min: number, max: number, label: string): number => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new AppError(`${label} must be a whole number from ${min} to ${max}`, 400);
-  }
-  return value;
-};
 
 /**
  * Validates an ability score increase (AbilityScoreIncreaseInput) for
@@ -27,7 +21,7 @@ export const parseAbilityScoreIncrease = async (
   systemId: Types.ObjectId,
   label: string
 ): Promise<AbilityScoreIncreaseInput> => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError(`${label} must be { abilities, points, maxPerAbility, scoreMaximum }`, 400);
   }
   const input = raw as Record<string, unknown>;

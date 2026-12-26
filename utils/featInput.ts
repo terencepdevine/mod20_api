@@ -12,9 +12,9 @@ import { assertSystemListItem } from './systemListRefs';
 import { OrderedImage, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { parseRichText } from './richText';
-import { isHexId } from './objectId';
 
 import { FieldErrors } from './fieldErrors';
+import { idList, isObject, optionalText, wholeNumber, type Fields } from './parse';
 
 const AppError = require('./appError');
 
@@ -59,34 +59,6 @@ export interface FeatSystemContext {
   maxLevel: number;
 }
 
-type Fields = Record<string, unknown>;
-
-const isId = (value: unknown): value is string => typeof value === 'string' && isHexId(value);
-
-const wholeNumber = (value: unknown, min: number, max: number, label: string): number => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new AppError(`${label} must be a whole number from ${min} to ${max}`, 400);
-  }
-  return value;
-};
-
-// Trimmed text of at most max characters; undefined when empty
-const optionalText = (value: unknown, max: number, label: string): string | undefined => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string') throw new AppError(`${label} must be text`, 400);
-  const text = value.trim();
-  if (text.length > max) throw new AppError(`${label} must have ${max} characters or fewer`, 400);
-  return text || undefined;
-};
-
-// A list of distinct ids, at most max
-const idList = (value: unknown, max: number, label: string): string[] => {
-  if (!Array.isArray(value) || !value.every(isId)) throw new AppError(`${label} must be a list of ids`, 400);
-  if (new Set(value).size !== value.length) throw new AppError(`${label} lists something twice`, 400);
-  if (value.length > max) throw new AppError(`${label} can have at most ${max} entries`, 400);
-  return value;
-};
-
 /**
  * Throws a 400 when the feat's prerequisite feats would lead back to it
  * (A needs B, B needs A). Follows the stored prerequisites of the system's
@@ -126,7 +98,7 @@ const parsePrerequisites = async (
   system: FeatSystemContext,
   selfId?: Types.ObjectId
 ): Promise<StoredPrerequisites> => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new AppError('prerequisites must be an object', 400);
   }
   const input = raw as Fields;
@@ -141,7 +113,7 @@ const parsePrerequisites = async (
       throw new AppError('prerequisites.abilityScores must be { abilities, mode, minimum }', 400);
     }
     const { abilities, mode, minimum } = input.abilityScores as Fields;
-    const ids = idList(abilities, Number.MAX_SAFE_INTEGER, 'prerequisites.abilityScores.abilities');
+    const ids = idList(abilities, 'prerequisites.abilityScores.abilities');
     if (!ids.length) throw new AppError('prerequisites.abilityScores needs at least one ability', 400);
     const Ability = require('../models/abilityModel');
     if ((await Ability.countDocuments({ _id: { $in: ids }, system: system.id })) !== ids.length) {
@@ -158,7 +130,7 @@ const parsePrerequisites = async (
   }
 
   if (input.feats !== undefined && input.feats !== null) {
-    const ids = idList(input.feats, MAX_PREREQUISITE_FEATS, 'prerequisites.feats');
+    const ids = idList(input.feats, 'prerequisites.feats', MAX_PREREQUISITE_FEATS);
     if (ids.length) {
       if (selfId && ids.some((id) => selfId.equals(id))) {
         throw new AppError("A feat can't be its own prerequisite", 400);
@@ -177,7 +149,7 @@ const parsePrerequisites = async (
   if (feature) prerequisites.feature = feature;
 
   if (input.proficiencies !== undefined && input.proficiencies !== null) {
-    const ids = idList(input.proficiencies, MAX_PREREQUISITE_PROFICIENCIES, 'prerequisites.proficiencies');
+    const ids = idList(input.proficiencies, 'prerequisites.proficiencies', MAX_PREREQUISITE_PROFICIENCIES);
     if (ids.length) {
       const SystemListItem = require('../models/systemListItemModel');
       const found = await SystemListItem.countDocuments({

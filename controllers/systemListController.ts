@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import mongoose, { ClientSession, Types } from 'mongoose';
+import { ClientSession, Types } from 'mongoose';
+import { inTransaction } from '../utils/transaction';
 import { AreaMeasurement, SystemListItemInput, SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
 import { findSystemId } from '../utils/systemScope';
 import {
@@ -378,12 +379,7 @@ exports.saveSystemList = catchAsync(
     const items = parseItems(kind, req.body);
     await checkLinks(systemId, kind, items);
 
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(() => replaceList(systemId, kind, items, session));
-    } finally {
-      await session.endSession();
-    }
+    await inTransaction((session) => replaceList(systemId, kind, items, session));
 
     const saved = await findListItems(systemId, kind);
 

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import mongoose, { Types } from 'mongoose';
+import { Types } from 'mongoose';
+import { inTransaction } from '../utils/transaction';
 import { AmountColumn } from '../utils/scalingAmount';
 import { FeatureEntityType, RoleColumnFormat } from '@mod20/types';
 import {
@@ -15,13 +16,13 @@ const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
 const Feat = require('../models/featModel');
 const Background = require('../models/backgroundModel');
-const System = require('../models/systemModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendList, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 import { isHexId } from '../utils/objectId';
 import { routeParam } from '../utils/routeParams';
+import { findSystem } from '../utils/parse';
 
 // Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId],
 // /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
@@ -53,10 +54,9 @@ interface FeatureOwner {
  * any of them is missing.
  */
 const findOwner = async (req: Request) => {
-  const { systemSlug, sectionSlug, subroleSlug, featSlug, backgroundSlug } = req.params;
+  const { sectionSlug, subroleSlug, featSlug, backgroundSlug } = req.params;
 
-  const system = await System.findOne({ slug: systemSlug }, null, { skipPopulation: true });
-  if (!system) throw new AppError('No system found with that slug', 404);
+  const system = await findSystem<{ _id: Types.ObjectId; gameplay: { maxLevel: number } }>(req, '_id gameplay.maxLevel');
 
   if (backgroundSlug !== undefined) {
     const background = await Background.findOne({ slug: backgroundSlug, system: system._id }, '_id', {
@@ -363,19 +363,14 @@ exports.reorderFeatures = catchAsync(async (req: Request, res: Response) => {
   if (owner.levelled) await assertFeatureLevels(owner, moves);
 
   if (moves.length) {
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(() =>
-        Feature.bulkWrite(
-          moves.map(({ id, level, order }: { id: string; level?: number; order: number }) => ({
-            updateOne: { filter: { _id: id }, update: { $set: { ...(level !== undefined && { level }), order } } }
-          })),
-          { session }
-        )
-      );
-    } finally {
-      await session.endSession();
-    }
+    await inTransaction((session) =>
+      Feature.bulkWrite(
+        moves.map(({ id, level, order }: { id: string; level?: number; order: number }) => ({
+          updateOne: { filter: { _id: id }, update: { $set: { ...(level !== undefined && { level }), order } } }
+        })),
+        { session }
+      )
+    );
   }
 
   const features = await ownerFeatures(owner);

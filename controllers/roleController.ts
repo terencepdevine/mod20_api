@@ -10,7 +10,8 @@ import { assertNotInPowerGrantFilters } from '../utils/powerGrantRefs';
 const Role = require('../models/roleModel');
 const Feature = require('../models/featureModel');
 const Subrole = require('../models/subroleModel');
-const System = require('../models/systemModel');
+import { findSystem } from '../utils/parse';
+import { inTransaction } from '../utils/transaction';
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
@@ -111,17 +112,19 @@ exports.getRole = catchAsync(
   }
 );
 
+// What role input is checked against
+interface RoleSystem {
+  _id: Types.ObjectId;
+  gameplay: { maxLevel: number; units: { distance: { abbreviation: string } }; hitDice: number[] };
+}
+const ROLE_SYSTEM_FIELDS = '_id gameplay.maxLevel gameplay.units gameplay.hitDice';
+
 exports.createRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     // The system always comes from the URL, never the request body. Looked up
     // once: its id scopes the role, its max level sizes the class table
     // columns.
-    const system = await System.findOne(
-      { slug: req.params.systemSlug },
-      '_id gameplay.maxLevel gameplay.units gameplay.hitDice',
-      { skipPopulation: true }
-    );
-    if (!system) return next(new AppError('No system found with that slug', 404));
+    const system = await findSystem<RoleSystem>(req, ROLE_SYSTEM_FIELDS);
 
     const data = await parseRoleInput(req.body, system._id, {
       partial: false,
@@ -148,12 +151,7 @@ exports.updateRole = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     // The system's max level sizes the class table columns; the role's stored
     // columns are the ones a request can keep by id (or remove, if unused)
-    const system = await System.findOne(
-      { slug: req.params.systemSlug },
-      '_id gameplay.maxLevel gameplay.units gameplay.hitDice',
-      { skipPopulation: true }
-    );
-    if (!system) return next(new AppError('No system found with that slug', 404));
+    const system = await findSystem<RoleSystem>(req, ROLE_SYSTEM_FIELDS);
     const filter = { slug: req.params.sectionSlug, system: system._id };
     const stored: {
       _id: Types.ObjectId;
@@ -217,16 +215,17 @@ exports.deleteRole = catchAsync(
       label: `the role "${found.name}"`
     });
 
-    const role = await Role.findOneAndDelete({ _id: found._id });
-    if (!role) return next(new AppError('No Role found with that slug', 404));
-
-    // Its features, its subroles and their features
-    await Promise.all([
-      Feature.deleteMany({ entity: role._id, entityType: 'Role' }),
-      Feature.deleteMany({ entity: { $in: subroleIds }, entityType: 'Subrole' }),
-      Subrole.deleteMany({ role: role._id }),
-      removeFromPowerLists({ roleIds: [role._id], subroleIds })
-    ]);
+    // The role, its features, its subroles and their features, all or nothing
+    const deleted = await inTransaction(async (session) => {
+      const role = await Role.findOneAndDelete({ _id: found._id }, { session, skipPopulation: true });
+      if (!role) return false;
+      await Feature.deleteMany({ entity: role._id, entityType: 'Role' }, { session });
+      await Feature.deleteMany({ entity: { $in: subroleIds }, entityType: 'Subrole' }, { session });
+      await Subrole.deleteMany({ role: role._id }, { session });
+      await removeFromPowerLists({ roleIds: [role._id], subroleIds }, session);
+      return true;
+    });
+    if (!deleted) return next(new AppError('No Role found with that slug', 404));
 
     sendDeleted(res);
   }
