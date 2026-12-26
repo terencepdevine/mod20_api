@@ -119,6 +119,50 @@ it('convertTraitUses turns old trait uses into a feature\'s uses', async () => {
   expect(runScript('convertTraitUses.js')).toMatch(/0 trait use\(s\) to convert/);
 });
 
+it('convertPowerDetails converts shapes, unit plurals and powers, and lists second numbers to add', async () => {
+  const id = () => new mongoose.Types.ObjectId();
+  const systemId = id();
+  const [sphere, cylinder, ring] = [id(), id(), id()];
+  await mongoose.connection.collection('systemlistitems').insertMany([
+    { _id: sphere, name: 'Sphere', kind: 'area-shapes', system: systemId, slug: 'sphere' },
+    { _id: cylinder, name: 'Cylinder', kind: 'area-shapes', system: systemId, slug: 'cylinder' },
+    { _id: ring, name: 'Ring', kind: 'area-shapes', system: systemId, slug: 'ring' }
+  ]);
+  await mongoose.connection.collection('systems').insertOne({
+    _id: systemId,
+    name: 'Old Units',
+    gameplay: { units: { distance: { name: 'foot', abbreviation: 'ft' }, weight: { name: 'kilogram', abbreviation: 'kg' } } }
+  });
+  const powers = mongoose.connection.collection('powers');
+  await powers.insertMany([
+    { name: 'Old Fireball', slug: 'old-fireball', system: systemId, area: { shape: sphere, size: 20 }, range: { type: 'distance', distance: 150 } },
+    { name: 'Old Flame Strike', slug: 'old-flame-strike', system: systemId, area: { shape: cylinder, size: 10 }, range: { type: 'self' } },
+    { name: 'Old Shield', slug: 'old-shield', system: systemId, castingTime: { amount: 1, reactionTrigger: 'when you are hit' }, range: { type: 'self' } },
+    { name: 'Old Ring', slug: 'old-ring', system: systemId, area: { shape: ring, size: 5 }, range: { type: 'self' } }
+  ]);
+
+  const dry = runScript('convertPowerDetails.js');
+  expect(dry).toMatch(/Shape Cylinder: measurements radius, height/);
+  expect(dry).toMatch(/Shape Ring: not a 2024 shape/);
+  expect(dry).toMatch(/System Old Units: unit plurals distance: feet, weight: kilograms/);
+  expect(dry).toMatch(/Power Old Fireball: area size 20 -> radius 20; range unit: distance/);
+  expect(dry).toMatch(/Power Old Flame Strike: area size 10 -> radius 10; NEEDS height/);
+  expect(dry).toMatch(/Power Old Ring: area left as it is/);
+  expect((await powers.findOne({ name: 'Old Fireball' }))?.area).toEqual({ shape: sphere, size: 20 });
+
+  runScript('convertPowerDetails.js', true);
+  expect((await powers.findOne({ name: 'Old Fireball' }))).toMatchObject({
+    area: { shape: sphere, measurements: { radius: 20 } },
+    range: { type: 'distance', distance: 150, unit: 'distance' }
+  });
+  expect((await powers.findOne({ name: 'Old Shield' }))?.castingTime).toEqual({ amount: 1, trigger: 'when you are hit' });
+  expect((await mongoose.connection.collection('systems').findOne({ _id: systemId }))?.gameplay.units.weight.plural).toBe('kilograms');
+  // Run again: nothing left to convert, the Cylinder still needs its height
+  const again = runScript('convertPowerDetails.js');
+  expect(again).toMatch(/Power Old Flame Strike: NEEDS height/);
+  expect(again).toMatch(/0 shape\(s\), 0 unit plural\(s\) and 0 power\(s\) to convert/);
+});
+
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
   const systems = mongoose.connection.collection('systems');
   const characterId = new mongoose.Types.ObjectId();

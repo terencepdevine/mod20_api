@@ -71,6 +71,11 @@ export class FieldErrors {
     this.errors.push({ field, message });
   }
 
+  /** Whether a problem was found at field or under it */
+  has(field: string): boolean {
+    return this.errors.some((error) => error.field === field || error.field.startsWith(`${field}.`));
+  }
+
   get count(): number {
     return this.errors.length;
   }

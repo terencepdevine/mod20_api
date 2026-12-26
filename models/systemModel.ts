@@ -18,6 +18,8 @@ import {
   CURRENCY_NAME_MAX_LENGTH,
   DEFAULT_UNITS,
   MAX_CURRENCIES,
+  PER_DISTANCE_MAX,
+  PER_DISTANCE_MIN,
   UNIT_NAME_MAX_LENGTH
 } from '../utils/currencyUnits';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
@@ -51,18 +53,19 @@ const systemCurrencySchema = new Schema({
   }
 }, { toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
-// A unit of measurement (SystemUnit), checked by parseUnits
-const systemUnitSchema = (fallback: { name: string; abbreviation: string }) =>
-  new Schema({
-    name: { type: String, required: true, trim: true, default: fallback.name, maxlength: UNIT_NAME_MAX_LENGTH },
-    abbreviation: {
-      type: String,
-      required: true,
-      trim: true,
-      default: fallback.abbreviation,
-      maxlength: ABBREVIATION_MAX_LENGTH
-    }
-  }, { _id: false });
+// A unit of measurement (SystemUnit), checked by parseUnits, which gives a
+// new system DEFAULT_UNITS
+const unitFields = {
+  name: { type: String, required: true, trim: true, maxlength: UNIT_NAME_MAX_LENGTH },
+  plural: { type: String, required: true, trim: true, maxlength: UNIT_NAME_MAX_LENGTH },
+  abbreviation: { type: String, required: true, trim: true, maxlength: ABBREVIATION_MAX_LENGTH }
+};
+const systemUnitSchema = new Schema(unitFields, { _id: false });
+// The long distance unit (SystemLongDistanceUnit): how many distance units one is
+const longDistanceUnitSchema = new Schema(
+  { ...unitFields, perDistance: { type: Number, required: true, min: PER_DISTANCE_MIN, max: PER_DISTANCE_MAX } },
+  { _id: false }
+);
 
 // SystemGameplay subdocument schema
 const systemGameplaySchema = new Schema({
@@ -121,10 +124,11 @@ const systemGameplaySchema = new Schema({
   },
   units: {
     type: new Schema({
-      distance: { type: systemUnitSchema(DEFAULT_UNITS.distance), default: () => ({}) },
-      weight: { type: systemUnitSchema(DEFAULT_UNITS.weight), default: () => ({}) }
+      distance: { type: systemUnitSchema, required: true },
+      longDistance: { type: longDistanceUnitSchema, default: undefined },
+      weight: { type: systemUnitSchema, required: true }
     }, { _id: false }),
-    default: () => ({})
+    default: () => structuredClone(DEFAULT_UNITS)
   },
   abilities: [{
     type: Schema.Types.ObjectId,

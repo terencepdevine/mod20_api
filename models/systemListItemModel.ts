@@ -1,6 +1,6 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
-import { SystemListKind, TimeUnitKind } from '@mod20/types';
-import { SYSTEM_LIST_KINDS, TIME_UNIT_KINDS } from '../utils/systemListKinds';
+import { AreaMeasurement, SystemListKind, TimeUnitKind } from '@mod20/types';
+import { AREA_MEASUREMENTS, SYSTEM_LIST_KINDS, TIME_UNIT_KINDS } from '../utils/systemListKinds';
 
 const setSlug = require('../utils/setSlug');
 
@@ -14,6 +14,7 @@ export interface SystemListItemDocument {
   system: Types.ObjectId;
   isDefault?: boolean;
   timeKind?: TimeUnitKind;
+  measurements?: AreaMeasurement[];
   group?: Types.ObjectId;
   weaponCategory?: Types.ObjectId;
   armorCategory?: Types.ObjectId;
@@ -82,6 +83,12 @@ const systemListItemSchema = new Schema<SystemListItemDocument>(
     timeKind: {
       type: String,
       enum: TIME_UNIT_KINDS
+    },
+    // area-shapes only: what an area of the shape measures, in order
+    // (checked by the list controller)
+    measurements: {
+      type: [{ type: String, enum: AREA_MEASUREMENTS }],
+      default: undefined
     }
   },
   {

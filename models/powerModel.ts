@@ -1,11 +1,16 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
 import {
   DURATION_TYPES,
+  EFFECT_KINDS,
   POWER_ATTACKS,
   POWER_NAME_MAX_LENGTH,
   POWER_NAME_MIN_LENGTH,
-  RANGE_TYPES
+  RANGE_TYPES,
+  RANGE_UNITS,
+  SAVE_EFFECTS,
+  StoredPowerEffect
 } from '../utils/powerInput';
+import { AREA_MEASUREMENTS } from '../utils/systemListKinds';
 import { MAX_GALLERY_IMAGES } from '../utils/mediaInput';
 const setSlug = require('../utils/setSlug');
 
@@ -23,9 +28,9 @@ interface PowerDocument {
   higherTiers?: string;
   tierZeroUpgrade?: string;
   ritual: boolean;
-  castingTime: { amount: number; unit: Types.ObjectId; reactionTrigger?: string };
-  range: { type: string; distance?: number };
-  area?: { shape: Types.ObjectId; size: number };
+  castingTime: { amount: number; unit: Types.ObjectId; trigger?: string };
+  range: { type: string; distance?: number; unit?: string };
+  area?: { shape: Types.ObjectId; measurements: Record<string, number> };
   components: Array<{
     component: Types.ObjectId; // A component _id of the power system
     details?: string;
@@ -34,8 +39,10 @@ interface PowerDocument {
   }>;
   duration: { type: string; amount?: number; unit?: Types.ObjectId; concentration: boolean };
   resourceCost?: number;
+  effects: StoredPowerEffect[];
   damageTypes: Types.ObjectId[];
   savingThrow: Types.ObjectId | null;
+  saveEffect: string | null;
   attack: string | null;
   conditions: Types.ObjectId[];
   images: Array<{ imageId: string; orderby: number }>;
@@ -100,16 +107,29 @@ const powerSchema = new Schema<PowerDocument>(
     ritual: { type: Boolean, default: false },
     castingTime: {
       type: new Schema(
-        { amount: { type: Number, required: true }, unit: { ...listItemRef, required: true }, reactionTrigger: String },
+        { amount: { type: Number, required: true }, unit: { ...listItemRef, required: true }, trigger: String },
         noId
       ),
       required: true
     },
     range: {
-      type: new Schema({ type: { type: String, required: true, enum: RANGE_TYPES }, distance: Number }, noId),
+      type: new Schema(
+        { type: { type: String, required: true, enum: RANGE_TYPES }, distance: Number, unit: { type: String, enum: RANGE_UNITS } },
+        noId
+      ),
       required: true
     },
-    area: new Schema({ shape: { ...listItemRef, required: true }, size: { type: Number, required: true } }, noId),
+    // Exactly the shape's measurements (checked by parsePowerInput)
+    area: new Schema(
+      {
+        shape: { ...listItemRef, required: true },
+        measurements: {
+          type: new Schema(Object.fromEntries(AREA_MEASUREMENTS.map((measurement) => [measurement, Number])), noId),
+          required: true
+        }
+      },
+      noId
+    ),
     components: {
       type: [
         new Schema(
@@ -137,8 +157,32 @@ const powerSchema = new Schema<PowerDocument>(
       required: true
     },
     resourceCost: Number,
+    // Damage and healing (checked by parsePowerInput). dice is "8d6" or a
+    // flat number.
+    effects: {
+      type: [
+        new Schema(
+          {
+            kind: { type: String, required: true, enum: EFFECT_KINDS },
+            dice: { type: Schema.Types.Mixed, required: true },
+            addAbility: { type: Boolean, default: false },
+            damageTypes: { type: [listItemRef], default: [] },
+            perHigherTier: Schema.Types.Mixed,
+            atLevels: {
+              type: [new Schema({ level: { type: Number, required: true }, dice: { type: Schema.Types.Mixed, required: true } }, noId)],
+              default: []
+            }
+          },
+          noId
+        )
+      ],
+      default: []
+    },
+    // For filtering: the effects' damage types when there are effects
     damageTypes: { type: [listItemRef], default: [] },
     savingThrow: { type: Schema.Types.ObjectId, ref: 'Ability', default: null },
+    // What a successful save does; only with a savingThrow
+    saveEffect: { type: String, enum: [...SAVE_EFFECTS, null], default: null },
     attack: { type: String, enum: [...POWER_ATTACKS, null], default: null },
     conditions: { type: [listItemRef], default: [] },
     images: {
@@ -168,6 +212,7 @@ powerSchema.index({ system: 1, name: 1 });
 powerSchema.index({ system: 1, roles: 1 });
 powerSchema.index({ system: 1, subroles: 1 });
 powerSchema.index({ system: 1, powerSystem: 1, category: 1 });
+powerSchema.index({ system: 1, damageTypes: 1 });
 
 powerSchema.pre('validate', setSlug);
 powerSchema.pre('findOneAndUpdate', setSlug);
@@ -178,8 +223,8 @@ powerSchema.pre(/^find/, function (this: any, next: () => void) {
 
   this.populate({ path: 'powerSystem', select: 'name slug labels rules maxTier categories components' })
     .populate({
-      path: 'castingTime.unit duration.unit area.shape damageTypes conditions',
-      select: 'name description timeKind'
+      path: 'castingTime.unit duration.unit area.shape damageTypes effects.damageTypes conditions',
+      select: 'name description timeKind measurements'
     })
     .populate({ path: 'savingThrow', select: 'name abbr description' })
     .populate({ path: 'roles', select: 'name slug', options: { skipPopulation: true } })

@@ -81,9 +81,9 @@ interface StoredPowerRow {
   tier: number;
   powerSystem: Types.ObjectId;
   category?: Types.ObjectId;
-  castingTime: { amount: number; unit: Types.ObjectId; reactionTrigger?: string };
-  range: { type: string; distance?: number };
-  area?: { shape: Types.ObjectId; size: number };
+  castingTime: { amount: number; unit: Types.ObjectId; trigger?: string };
+  range: { type: string; distance?: number; unit?: string };
+  area?: { shape: Types.ObjectId; measurements: Record<string, number> };
   duration: { type: string; amount?: number; unit?: Types.ObjectId; concentration: boolean };
   ritual: boolean;
   components: Array<{ component: Types.ObjectId }>;
@@ -108,8 +108,8 @@ const byName = (names: Named[]) => names.map((entry) => entry.name).sort((a, b) 
  * GET /powers: summaries (PowerListResponse), by tier then name, with the
  * words they share included once. Filters: ?powerSystem= (slug or id),
  * ?tier=, ?category= (id), ?role= (slug or id), ?subrole= (slug or id),
- * ?ritual= and ?concentration= (true or false), beside ?search=, ?sort=,
- * ?limit= and ?page=.
+ * ?ritual= and ?concentration= (true or false), ?damageType= (id), beside
+ * ?search=, ?sort=, ?limit= and ?page=.
  */
 exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
   const systemId = await findSystemId(req);
@@ -148,6 +148,11 @@ exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
   if (ritual !== undefined) filter.ritual = ritual;
   const concentration = queryBoolean(query, 'concentration');
   if (concentration !== undefined) filter['duration.concentration'] = concentration;
+  const damageType = queryText(query, 'damageType');
+  if (damageType !== undefined) {
+    if (!isHexId(damageType)) throw new AppError('damageType must be a damage type id', 400);
+    filter.damageTypes = new Types.ObjectId(damageType);
+  }
 
   const named = { select: 'name', options: { skipPopulation: true } };
   const result = await findList<StoredPowerRow>(Power, filter, list, (where) =>
@@ -161,9 +166,10 @@ exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
   );
 
   // The words the rows share, once each: their power systems (names, words,
-  // categories, component abbreviations), time units and area shapes
+  // categories, component abbreviations), time units and area shapes (with
+  // their measurements)
   const distinct = (ids: Array<Types.ObjectId | undefined>) => [...new Set(ids.filter(Boolean).map(String))];
-  const [powerSystems, terms]: [PowerSystemRow[], Array<Named & { timeKind?: string }>] = await Promise.all([
+  const [powerSystems, terms]: [PowerSystemRow[], Array<Named & { timeKind?: string; measurements?: string[] }>] = await Promise.all([
     PowerSystem.find(
       { _id: { $in: distinct(result.records.map((power) => power.powerSystem)) } },
       'name slug labels rules categories._id categories.name components._id components.abbreviation',
@@ -177,7 +183,7 @@ exports.getAllPowers = catchAsync(async (req: Request, res: Response) => {
           $in: distinct(result.records.flatMap((power) => [power.castingTime.unit, power.duration.unit, power.area?.shape]))
         }
       },
-      'name timeKind',
+      'name timeKind measurements',
       { skipPopulation: true }
     )
       .sort({ kind: 1, order: 1 })
@@ -237,9 +243,11 @@ exports.createPower = catchAsync(async (req: Request, res: Response) => {
 exports.updatePower = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const systemId = await findSystemId(req);
   const filter = powerFilter(systemId, req.params.powerSlug);
-  const stored: StoredPower | null = await Power.findOne(filter, 'powerSystem tier higherTiers tierZeroUpgrade', {
-    skipPopulation: true
-  }).lean();
+  const stored: StoredPower | null = await Power.findOne(
+    filter,
+    'powerSystem tier higherTiers tierZeroUpgrade effects savingThrow saveEffect',
+    { skipPopulation: true }
+  ).lean();
   if (!stored) return next(notFound());
 
   const powerSystem = await findPowerSystem(systemId, stored.powerSystem.toString());

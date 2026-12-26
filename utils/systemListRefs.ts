@@ -123,7 +123,8 @@ export const SYSTEM_LIST_REFERENCES: Record<SystemListKind, ItemReference[]> = {
     { modelName: 'Race', path: 'immunities.damageType', usedBy: 'race immunities' },
     { modelName: 'Race', path: 'vulnerabilities.damageType', usedBy: 'race vulnerabilities' },
     { modelName: 'Race', path: 'lineages.options.resistances.damageType', usedBy: 'race lineage options (resistances)' },
-    { modelName: 'Power', path: 'damageTypes', usedBy: 'powers' }
+    { modelName: 'Power', path: 'damageTypes', usedBy: 'powers' },
+    { modelName: 'Power', path: 'effects.damageTypes', usedBy: 'powers (damage)' }
   ],
   conditions: [
     { modelName: 'Race', path: 'conditionAdvantages.condition', usedBy: 'race condition advantages' },

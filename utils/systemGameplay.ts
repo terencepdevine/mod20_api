@@ -198,7 +198,8 @@ const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> =
  *   (see parseMulticlassing)
  * - currencies: SystemCurrencyInput[], replacing the stored ones, with one
  *   marked display (see parseCurrencies)
- * - units: { distance, weight }, merged over the stored ones (see parseUnits)
+ * - units: { distance, longDistance, weight }, merged over the stored ones
+ *   (see parseUnits); removing longDistance is refused while a power uses it
  * - startingLanguages: ProficiencyGrantInput[] of language grants only,
  *   replacing the stored ones. Only read when `systemId` is given (a new
  *   system gets the 2024 default from seedLanguages).
@@ -258,6 +259,23 @@ export const parseGameplaySettings = async (
     ...currencySettings,
     units: parseUnits(input.units, stored.units)
   };
+
+  // The long distance unit can't go while a power's range is in it
+  if (systemId && stored.units?.longDistance?.name && !settings.units.longDistance) {
+    const Power = require('../models/powerModel');
+    const powers: Array<{ name: string }> = await Power.find({ system: systemId, 'range.unit': 'longDistance' }, 'name', {
+      skipPopulation: true
+    })
+      .sort({ name: 1 })
+      .lean();
+    if (powers.length) {
+      throw new AppError(
+        `Can't remove the long distance unit while these powers' ranges use it: ${powers.map((power) => power.name).join(', ')}`,
+        400,
+        'units.longDistance'
+      );
+    }
+  }
 
   if (systemId && input.hitPointAbility !== undefined) {
     const id = input.hitPointAbility;
