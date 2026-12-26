@@ -1,5 +1,5 @@
 import { ClientSession, Types } from 'mongoose';
-import { ProficiencyGrantInput, SystemMulticlassing, SystemUnits } from '@mod20/types';
+import { ProficiencyGrantInput, SystemHitPoints, SystemMulticlassing, SystemUnits } from '@mod20/types';
 import { defaultCurrencies, parseCurrencies, parseUnits, StoredCurrency } from './currencyUnits';
 import { NewItem, parseStartingLanguages } from './proficiencyGrants';
 import { parseDistance } from './roleColumns';
@@ -25,6 +25,20 @@ export const DEFAULT_MAX_LEVEL = FIVE_E_MAX_LEVEL;
 export const MULTICLASS_SCORE_MIN = 1;
 export const MULTICLASS_SCORE_MAX = 30;
 export const DEFAULT_MULTICLASSING: SystemMulticlassing = { enabled: true, minimumScore: 13 };
+
+// Hit dice: 1 to 10 sizes from 2 to 100 (5e: d4 to d12)
+export const HIT_DIE_MIN = 2;
+export const HIT_DIE_MAX = 100;
+export const MAX_HIT_DICE = 10;
+export const DEFAULT_HIT_DICE = [4, 6, 8, 10, 12];
+// How hit points are gained (SystemHitPoints); 5e: max at level 1, then either
+export const HIT_POINTS_FIRST_LEVEL: readonly SystemHitPoints['firstLevel'][] = ['max', 'average', 'roll'];
+export const HIT_POINTS_PER_LEVEL: readonly SystemHitPoints['perLevel'][] = ['average', 'roll', 'either'];
+export const HIT_POINTS_FIXED_MAX = 999;
+export const DEFAULT_HIT_POINTS: SystemHitPoints = { firstLevel: 'max', perLevel: 'either' };
+
+export const isHitDie = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= HIT_DIE_MIN && (value as number) <= HIT_DIE_MAX;
 
 export const isMulticlassScore = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= MULTICLASS_SCORE_MIN && (value as number) <= MULTICLASS_SCORE_MAX;
@@ -137,6 +151,8 @@ export interface GameplaySettings {
   maxLevel: number;
   proficiencyBonus: number[];
   hitPointAbility?: Types.ObjectId | null;
+  hitDice: number[];
+  hitPoints: SystemHitPoints;
   // Only when sent (and the system exists); otherwise the stored ones stay
   startingLanguages?: ProficiencyGrantInput[];
   multiclassing: SystemMulticlassing;
@@ -148,6 +164,8 @@ export interface GameplaySettings {
 export interface StoredGameplaySettings {
   maxLevel?: number;
   proficiencyBonus?: number[];
+  hitDice?: number[];
+  hitPoints?: Partial<SystemHitPoints>;
   multiclassing?: Partial<SystemMulticlassing>;
   currencies?: StoredCurrency[];
   displayCurrency?: Types.ObjectId | null;
@@ -187,11 +205,69 @@ const parseMulticlassing = (raw: unknown, stored: Partial<SystemMulticlassing> =
 };
 
 /**
+ * Validates hit dice sent in an update: 1 to MAX_HIT_DICE distinct whole
+ * numbers from HIT_DIE_MIN to HIT_DIE_MAX, returned smallest first
+ */
+const parseHitDice = (raw: unknown): number[] => {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_HIT_DICE || !raw.every(isHitDie) || new Set(raw).size !== raw.length) {
+    throw new AppError(
+      `hitDice must be 1 to ${MAX_HIT_DICE} different whole numbers from ${HIT_DIE_MIN} to ${HIT_DIE_MAX}`,
+      400,
+      'hitDice'
+    );
+  }
+  return [...raw].sort((a, b) => a - b);
+};
+
+/**
+ * Validates hit point settings sent in an update, merged over the stored
+ * ones: firstLevel max, average or roll; perLevel average, roll or either;
+ * perLevelFixed a whole number from 1 to 999 (gained instead of the die), or
+ * null to remove it
+ */
+const parseHitPoints = (raw: unknown, stored: Partial<SystemHitPoints> = {}): SystemHitPoints => {
+  const settings: SystemHitPoints = {
+    firstLevel: stored.firstLevel ?? DEFAULT_HIT_POINTS.firstLevel,
+    perLevel: stored.perLevel ?? DEFAULT_HIT_POINTS.perLevel,
+    ...(stored.perLevelFixed !== undefined && stored.perLevelFixed !== null && { perLevelFixed: stored.perLevelFixed })
+  };
+  if (raw === undefined) return settings;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new AppError('hitPoints must be { firstLevel, perLevel, perLevelFixed? }', 400, 'hitPoints');
+  }
+  const { firstLevel, perLevel, perLevelFixed } = raw as Record<string, unknown>;
+  if (firstLevel !== undefined) {
+    if (!HIT_POINTS_FIRST_LEVEL.includes(firstLevel as SystemHitPoints['firstLevel'])) {
+      throw new AppError('hitPoints.firstLevel must be max, average or roll', 400, 'hitPoints.firstLevel');
+    }
+    settings.firstLevel = firstLevel as SystemHitPoints['firstLevel'];
+  }
+  if (perLevel !== undefined) {
+    if (!HIT_POINTS_PER_LEVEL.includes(perLevel as SystemHitPoints['perLevel'])) {
+      throw new AppError('hitPoints.perLevel must be average, roll or either', 400, 'hitPoints.perLevel');
+    }
+    settings.perLevel = perLevel as SystemHitPoints['perLevel'];
+  }
+  if (perLevelFixed === null) {
+    delete settings.perLevelFixed;
+  } else if (perLevelFixed !== undefined) {
+    if (!Number.isInteger(perLevelFixed) || (perLevelFixed as number) < 1 || (perLevelFixed as number) > HIT_POINTS_FIXED_MAX) {
+      throw new AppError(`hitPoints.perLevelFixed must be a whole number from 1 to ${HIT_POINTS_FIXED_MAX}, or null`, 400, 'hitPoints.perLevelFixed');
+    }
+    settings.perLevelFixed = perLevelFixed as number;
+  }
+  return settings;
+};
+
+/**
  * Validates the gameplay settings in a system create or update request and
  * returns them merged over the stored ones:
  * - maxLevel: a whole number from 1 to 100
  * - proficiencyBonus: one whole number from 0 to 20 per level. When left out
  *   and maxLevel changes, the stored progression is padded or trimmed.
+ * - hitDice: the die sizes roles can have (see parseHitDice); removing one a
+ *   role uses is refused
+ * - hitPoints: how hit points are gained (see parseHitPoints)
  * - hitPointAbility: null, or an ability of this system. Only read when
  *   `systemId` is given (a new system has no abilities yet; seeding sets it).
  * - multiclassing: { enabled, minimumScore }, either left out to keep it
@@ -255,10 +331,31 @@ export const parseGameplaySettings = async (
   const settings: GameplaySettings = {
     maxLevel,
     proficiencyBonus,
+    hitDice: input.hitDice !== undefined ? parseHitDice(input.hitDice) : stored.hitDice?.length ? stored.hitDice : DEFAULT_HIT_DICE,
+    hitPoints: parseHitPoints(input.hitPoints, stored.hitPoints),
     multiclassing: parseMulticlassing(input.multiclassing, stored.multiclassing),
     ...currencySettings,
     units: parseUnits(input.units, stored.units)
   };
+
+  // A hit die can't go while a role has it
+  const removedDice = (stored.hitDice ?? []).filter((die) => !settings.hitDice.includes(die));
+  if (systemId && removedDice.length) {
+    const roles: Array<{ name: string; hitDie: number }> = await Role.find(
+      { system: systemId, hitDie: { $in: removedDice } },
+      'name hitDie',
+      { skipPopulation: true }
+    )
+      .sort({ name: 1 })
+      .lean();
+    if (roles.length) {
+      throw new AppError(
+        `Can't remove hit dice that roles use: ${roles.map((role) => `${role.name} (d${role.hitDie})`).join(', ')}`,
+        400,
+        'hitDice'
+      );
+    }
+  }
 
   // The long distance unit can't go while a power's range is in it
   if (systemId && stored.units?.longDistance?.name && !settings.units.longDistance) {

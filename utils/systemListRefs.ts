@@ -221,7 +221,10 @@ export const EQUIPMENT_REFERENCES: ItemReference[] = [
  * Every field that stores a Skill id. Saving a system's skills refuses to
  * remove skills still referenced here.
  */
-export const SKILL_REFERENCES: ItemReference[] = PROFICIENCY_GRANTS;
+export const SKILL_REFERENCES: ItemReference[] = [
+  ...PROFICIENCY_GRANTS,
+  { modelName: 'Equipment', path: 'armor.disadvantageSkill', usedBy: 'armor (disadvantage)' }
+];
 
 /**
  * Every field that stores an Ability id. Saving a system's abilities refuses
@@ -247,6 +250,8 @@ export const ABILITY_REFERENCES: ItemReference[] = [
   { modelName: 'Feat', path: 'prerequisites.abilityScores.abilities', usedBy: 'feats (prerequisites)' },
   { modelName: 'Background', path: 'abilityScoreIncrease.abilities', usedBy: 'backgrounds (ability score increases)' },
   { modelName: 'Equipment', path: 'tool.ability', usedBy: 'tools' },
+  { modelName: 'Equipment', path: 'armor.armorClass.ability.ability', usedBy: 'armor (Armor Class)' },
+  { modelName: 'Equipment', path: 'armor.requirement.ability', usedBy: 'armor (requirements)' },
   { modelName: 'System', path: 'gameplay.hitPointAbility', usedBy: 'the system (hit point ability)' },
   // Casting abilities, and ability modifier amounts of tier 0 and prepared counts
   { modelName: 'Role', path: 'casting.ability', usedBy: 'roles (casting)' },
