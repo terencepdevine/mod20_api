@@ -2,14 +2,13 @@ const express = require('express');
 
 import { rejectUnderscoreId } from './utils/rejectUnderscoreId';
 import { PUBLIC_DIR } from './utils/mediaFiles';
+import { queryParser, sanitizeRequest } from './utils/requestSanitizer';
 import { Request, Response, NextFunction } from 'express';
 
 const cors = require('cors');
 const morgan = require('morgan');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
-const hpp = require('hpp');
-const mongoSanitize = require('express-mongo-sanitize');
+const { rateLimit } = require('express-rate-limit');
 
 const AppError = require('./utils/appError');
 const globalErrorHandler = require('./controllers/errorController');
@@ -21,8 +20,13 @@ const pdfRouter = require('./routes/pdfRoutes');
 
 const app = express();
 
-// Set security HTTP headers
-app.use(helmet());
+// Query strings are flat, a repeated key keeps its last value, and keys
+// MongoDB would read as operators are dropped (utils/requestSanitizer.ts)
+app.set('query parser', queryParser);
+
+// Set security HTTP headers. Uploads in /public are shown by the client,
+// which runs on another origin, so they may be loaded cross-origin.
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 
 // CORS configuration - allow credentials from frontend.
 // CORS_ORIGIN is a comma-separated list of allowed origins.
@@ -40,7 +44,7 @@ app.use(cors({
 // Only failed requests count, so normal logins are never throttled.
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  limit: 10,
   skipSuccessfulRequests: true,
   // As JSON, like every other error
   handler: (req: Request, res: Response, next: NextFunction) =>
@@ -74,11 +78,9 @@ const publicFiles = express.static(PUBLIC_DIR, {
 });
 app.use('/public', publicFiles);
 
-// Data sanitization against NoSQL query injection
-app.use(mongoSanitize());
-
-// Prevent HTTP parameter pollution (duplicate query string keys)
-app.use(hpp());
+// Data sanitization against NoSQL query injection: no $ or dotted keys in
+// the body (the query parser drops them from query strings)
+app.use(sanitizeRequest);
 
 // Rich text is cleaned by each field's parser (utils/richText.ts)
 

@@ -1,21 +1,22 @@
 import { Request, Response, NextFunction } from 'express';
 
-const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator, rateLimit } = require('express-rate-limit');
 const AppError = require('./appError');
 
 const WINDOW_MS = 15 * 60 * 1000;
 
 // The email address a request is for, so tries against one account count
-// together from any IP. Requests without one share the IP's count.
+// together from any IP. Requests without one share the IP's count (an IPv6
+// address by its /56 subnet, so one client can't rotate through addresses).
 const emailKey = (req: Request): string =>
   typeof req.body?.email === 'string' && req.body.email.trim()
     ? `email:${req.body.email.trim().toLowerCase()}`
-    : `ip:${req.ip}`;
+    : `ip:${ipKeyGenerator(req.ip ?? '')}`;
 
 const limitPerEmail = (max: number, what: string, onlyFailures: boolean) =>
   rateLimit({
     windowMs: WINDOW_MS,
-    max,
+    limit: max,
     keyGenerator: emailKey,
     skipSuccessfulRequests: onlyFailures,
     handler: (req: Request, res: Response, next: NextFunction) =>
