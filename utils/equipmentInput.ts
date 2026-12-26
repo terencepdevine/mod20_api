@@ -20,7 +20,7 @@ const MAX_WEIGHT = 100_000;
 const MAX_WEAPON_PROPERTIES = 10;
 const MAX_RANGE = 10_000;
 const MAX_ARMOR_CLASS = 30;
-const MAX_DEX = 10;
+const MAX_ABILITY_BONUS = 10;
 const MAX_SCORE = 30;
 const MAX_UTILIZE = 10;
 const UTILIZE_TEXT_MAX_LENGTH = 200;
@@ -50,9 +50,9 @@ interface WeaponData {
 }
 interface ArmorData {
   category: string;
-  armorClass: { base: number; addDex: boolean; dexMax?: number; isBonus: boolean };
-  strengthRequirement?: number;
-  stealthDisadvantage: boolean;
+  armorClass: { base: number; ability?: { ability: string; max?: number }; isBonus: boolean };
+  requirement?: { ability: string; score: number };
+  disadvantageSkill?: string;
 }
 interface ToolData {
   proficiency: string;
@@ -149,6 +149,7 @@ const idText = (value: unknown, label: string): string => {
 class ReferenceChecks {
   private listItems: Array<{ id: string; kind: SystemListKind; label: string }> = [];
   private abilities: Array<{ id: string; label: string }> = [];
+  private skills: Array<{ id: string; label: string }> = [];
   private items: Array<{ id: string; label: string; allowed: readonly EquipmentKind[] }> = [];
 
   listItem(value: unknown, kind: SystemListKind, label: string): string {
@@ -160,6 +161,12 @@ class ReferenceChecks {
   ability(value: unknown, label: string): string {
     const id = idText(value, label);
     this.abilities.push({ id, label });
+    return id;
+  }
+
+  skill(value: unknown, label: string): string {
+    const id = idText(value, label);
+    this.skills.push({ id, label });
     return id;
   }
 
@@ -178,6 +185,13 @@ class ReferenceChecks {
     for (const { id, label } of this.abilities) {
       if (!(await Ability.exists({ _id: id, system: systemId }))) {
         throw new AppError(`${label} must be one of this system's abilities`, 400);
+      }
+    }
+
+    const Skill = require('../models/skillModel');
+    for (const { id, label } of this.skills) {
+      if (!(await Skill.exists({ _id: id, system: systemId }))) {
+        throw new AppError(`${label} must be one of this system's skills`, 400);
       }
     }
 
@@ -267,30 +281,49 @@ const parseWeapon = (raw: unknown, refs: ReferenceChecks): WeaponData => {
   };
 };
 
+/**
+ * Armor: its category; its Armor Class, a base plus optionally an ability's
+ * modifier (up to max), or a bonus (a shield) that adds no ability; an
+ * ability score its wearer needs; and a skill its wearer has Disadvantage
+ * on. Abilities and skills are the system's.
+ */
 const parseArmor = (raw: unknown, refs: ReferenceChecks): ArmorData => {
   const input = asObject(raw, 'armor');
   const armorClass = asObject(input.armorClass, 'armor.armorClass');
   const isBonus = optionalBoolean(armorClass.isBonus, 'armor.armorClass.isBonus');
-  const addDex = optionalBoolean(armorClass.addDex, 'armor.armorClass.addDex');
-  if (isBonus && addDex) throw new AppError('A bonus to Armor Class (a shield) adds no Dexterity', 400);
-  if (armorClass.dexMax !== undefined && !addDex) {
-    throw new AppError('armor.armorClass.dexMax needs addDex', 400);
+
+  let ability: ArmorData['armorClass']['ability'];
+  if (armorClass.ability !== undefined && armorClass.ability !== null) {
+    if (isBonus) throw new AppError('A bonus to Armor Class (a shield) adds no ability modifier', 400, 'armor.armorClass.ability');
+    const added = asObject(armorClass.ability, 'armor.armorClass.ability');
+    ability = {
+      ability: refs.ability(added.ability, 'armor.armorClass.ability.ability'),
+      ...(added.max !== undefined && added.max !== null && {
+        max: wholeNumber(added.max, 0, MAX_ABILITY_BONUS, 'armor.armorClass.ability.max')
+      })
+    };
+  }
+
+  let requirement: ArmorData['requirement'];
+  if (input.requirement !== undefined && input.requirement !== null) {
+    const needed = asObject(input.requirement, 'armor.requirement');
+    requirement = {
+      ability: refs.ability(needed.ability, 'armor.requirement.ability'),
+      score: wholeNumber(needed.score, 1, MAX_SCORE, 'armor.requirement.score')
+    };
   }
 
   return {
     category: refs.listItem(input.category, 'armor-categories', 'armor.category'),
     armorClass: {
       base: wholeNumber(armorClass.base, 0, MAX_ARMOR_CLASS, 'armor.armorClass.base'),
-      addDex,
-      ...(armorClass.dexMax !== undefined && {
-        dexMax: wholeNumber(armorClass.dexMax, 0, MAX_DEX, 'armor.armorClass.dexMax')
-      }),
+      ...(ability && { ability }),
       isBonus
     },
-    ...(input.strengthRequirement !== undefined && {
-      strengthRequirement: wholeNumber(input.strengthRequirement, 1, MAX_SCORE, 'armor.strengthRequirement')
-    }),
-    stealthDisadvantage: optionalBoolean(input.stealthDisadvantage, 'armor.stealthDisadvantage')
+    ...(requirement && { requirement }),
+    ...(input.disadvantageSkill !== undefined && input.disadvantageSkill !== null && {
+      disadvantageSkill: refs.skill(input.disadvantageSkill, 'armor.disadvantageSkill')
+    })
   };
 };
 

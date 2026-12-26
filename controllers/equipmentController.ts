@@ -88,7 +88,12 @@ exports.getAllEquipment = catchAsync(async (req: Request, res: Response) => {
         path: 'weapon.category weapon.damage.damageType weapon.properties.property weapon.mastery armor.category gear.category',
         ...named
       })
-      .populate({ path: 'tool.ability', select: 'name abbr', options: { skipPopulation: true } })
+      .populate({
+        path: 'tool.ability armor.armorClass.ability.ability armor.requirement.ability',
+        select: 'name abbr',
+        options: { skipPopulation: true }
+      })
+      .populate({ path: 'armor.disadvantageSkill', ...named })
       .populate({ path: 'weapon.properties.ammunition', select: 'name slug type', options: { skipPopulation: true } })
       .lean()
   );

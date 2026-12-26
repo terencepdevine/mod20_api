@@ -48,6 +48,8 @@ export interface TestSystem {
   name: string;
   gameplay: {
     maxLevel: number;
+    hitDice: number[];
+    hitPoints: { firstLevel: string; perLevel: string; perLevelFixed?: number };
     abilities: Array<{ id: string; name: string }>;
     skills: Array<{ id: string; name: string; relatedAbility?: { id: string } }>;
     languages: Array<{ id: string; name: string }>;

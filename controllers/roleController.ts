@@ -118,7 +118,7 @@ exports.createRole = catchAsync(
     // columns.
     const system = await System.findOne(
       { slug: req.params.systemSlug },
-      '_id gameplay.maxLevel gameplay.units',
+      '_id gameplay.maxLevel gameplay.units gameplay.hitDice',
       { skipPopulation: true }
     );
     if (!system) return next(new AppError('No system found with that slug', 404));
@@ -126,7 +126,8 @@ exports.createRole = catchAsync(
     const data = await parseRoleInput(req.body, system._id, {
       partial: false,
       maxLevel: system.gameplay.maxLevel,
-      distanceUnit: system.gameplay.units.distance.abbreviation
+      distanceUnit: system.gameplay.units.distance.abbreviation,
+      hitDice: system.gameplay.hitDice
     });
     // No starting equipment (null) stores nothing
     const { startingEquipment, ...fields } = data;
@@ -149,7 +150,7 @@ exports.updateRole = catchAsync(
     // columns are the ones a request can keep by id (or remove, if unused)
     const system = await System.findOne(
       { slug: req.params.systemSlug },
-      '_id gameplay.maxLevel gameplay.units',
+      '_id gameplay.maxLevel gameplay.units gameplay.hitDice',
       { skipPopulation: true }
     );
     if (!system) return next(new AppError('No system found with that slug', 404));
@@ -165,6 +166,7 @@ exports.updateRole = catchAsync(
       partial: true,
       maxLevel: system.gameplay.maxLevel,
       distanceUnit: system.gameplay.units.distance.abbreviation,
+      hitDice: system.gameplay.hitDice,
       stored: {
         id: stored._id,
         columns: stored.columns.map((column) => ({ id: column._id.toString(), name: column.name, format: column.format })),

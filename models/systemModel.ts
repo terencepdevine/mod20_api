@@ -1,5 +1,6 @@
 import mongoose, { Schema } from 'mongoose';
 import { SystemType } from '@mod20/types/src/SystemType';
+import { LABELLED_ENTITIES } from '../utils/systemLabels';
 import {
   DEFAULT_MAX_LEVEL,
   DEFAULT_MULTICLASSING,
@@ -11,7 +12,14 @@ import {
   MAX_LEVEL_MAX,
   MAX_LEVEL_MIN,
   PROFICIENCY_BONUS_MAX,
-  PROFICIENCY_BONUS_MIN
+  PROFICIENCY_BONUS_MIN,
+  DEFAULT_HIT_DICE,
+  DEFAULT_HIT_POINTS,
+  HIT_POINTS_FIRST_LEVEL,
+  HIT_POINTS_FIXED_MAX,
+  HIT_POINTS_PER_LEVEL,
+  isHitDie,
+  MAX_HIT_DICE
 } from '../utils/systemGameplay';
 import {
   ABBREVIATION_MAX_LENGTH,
@@ -85,6 +93,27 @@ const systemGameplaySchema = new Schema({
       validator: (values: number[]) => values.every(isProficiencyBonusValue),
       message: `Proficiency bonuses must be whole numbers from ${PROFICIENCY_BONUS_MIN} to ${PROFICIENCY_BONUS_MAX}`
     }
+  },
+  // The die sizes roles can have, smallest first (checked by parseGameplaySettings)
+  hitDice: {
+    type: [Number],
+    default: () => [...DEFAULT_HIT_DICE],
+    validate: {
+      validator: (dice: number[]) => dice.length >= 1 && dice.length <= MAX_HIT_DICE && dice.every(isHitDie),
+      message: `A system has 1 to ${MAX_HIT_DICE} hit dice, each a whole number from 2 to 100`
+    }
+  },
+  // How hit points are gained (SystemHitPoints)
+  hitPoints: {
+    type: new Schema(
+      {
+        firstLevel: { type: String, enum: HIT_POINTS_FIRST_LEVEL, default: DEFAULT_HIT_POINTS.firstLevel },
+        perLevel: { type: String, enum: HIT_POINTS_PER_LEVEL, default: DEFAULT_HIT_POINTS.perLevel },
+        perLevelFixed: { type: Number, min: 1, max: HIT_POINTS_FIXED_MAX }
+      },
+      { _id: false }
+    ),
+    default: () => ({})
   },
   // The ability whose modifier adds to hit points (seeded to Constitution)
   hitPointAbility: {
@@ -187,14 +216,7 @@ const systemSchema = new Schema<SystemDocument>(
     // the client falls back to its defaults. Normalised by parseSystemLabels.
     labels: {
       type: new Schema(
-        {
-          race: { type: entityLabelSchema },
-          role: { type: entityLabelSchema },
-          subrole: { type: entityLabelSchema },
-          equipment: { type: entityLabelSchema },
-          feat: { type: entityLabelSchema },
-          background: { type: entityLabelSchema }
-        },
+        Object.fromEntries(LABELLED_ENTITIES.map((entity) => [entity, { type: entityLabelSchema }])),
         { _id: false }
       )
     },

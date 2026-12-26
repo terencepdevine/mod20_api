@@ -16,6 +16,8 @@ const GAMEPLAY_FIELDS = [
   'maxLevel',
   'proficiencyBonus',
   'hitPointAbility',
+  'hitDice',
+  'hitPoints',
   'multiclassing',
   'currencies',
   'units',

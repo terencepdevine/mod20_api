@@ -35,9 +35,9 @@ interface EquipmentDocument {
   };
   armor?: {
     category: Types.ObjectId;
-    armorClass: { base: number; addDex: boolean; dexMax?: number; isBonus: boolean };
-    strengthRequirement?: number;
-    stealthDisadvantage: boolean;
+    armorClass: { base: number; ability?: { ability: Types.ObjectId; max?: number }; isBonus: boolean };
+    requirement?: { ability: Types.ObjectId; score: number };
+    disadvantageSkill?: Types.ObjectId;
   };
   tool?: {
     proficiency: Types.ObjectId;
@@ -89,16 +89,24 @@ const armorSchema = new Schema(
       type: new Schema(
         {
           base: { type: Number, required: true },
-          addDex: { type: Boolean, required: true },
-          dexMax: Number,
+          // The ability whose modifier adds, up to max (5e: Dexterity)
+          ability: new Schema(
+            { ability: { type: Schema.Types.ObjectId, ref: 'Ability', required: true }, max: Number },
+            noId
+          ),
           isBonus: { type: Boolean, required: true }
         },
         noId
       ),
       required: true
     },
-    strengthRequirement: Number,
-    stealthDisadvantage: { type: Boolean, required: true }
+    // An ability score its wearer needs (5e Plate: Strength 15)
+    requirement: new Schema(
+      { ability: { type: Schema.Types.ObjectId, ref: 'Ability', required: true }, score: { type: Number, required: true } },
+      noId
+    ),
+    // A skill its wearer has Disadvantage on (5e: Stealth)
+    disadvantageSkill: { type: Schema.Types.ObjectId, ref: 'Skill' }
   },
   noId
 );
@@ -208,7 +216,8 @@ equipmentSchema.pre(/^find/, function(this: any, next: () => void) {
     path: 'weapon.category weapon.damage.damageType weapon.properties.property weapon.mastery armor.category tool.proficiency gear.category',
     select: 'name description'
   })
-    .populate({ path: 'tool.ability', select: 'name abbr description' })
+    .populate({ path: 'tool.ability armor.armorClass.ability.ability armor.requirement.ability', select: 'name abbr description' })
+    .populate({ path: 'armor.disadvantageSkill', select: 'name description', options: { skipPopulation: true } })
     .populate({
       path: 'weapon.properties.ammunition tool.craft pack.contents.item',
       select: 'name slug type',

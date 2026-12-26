@@ -3,7 +3,7 @@ import { PrimaryAbilityMode, ProficiencyGrant, RoleColumnFormat, RoleFields } fr
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { startingEquipmentItemPath, startingEquipmentSchema } from './schemas/startingEquipmentSchema';
 import { castingPopulates, castingSchema } from './schemas/castingSchema';
-import { DEFAULT_SUBROLE_LEVEL, MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES, ROLE_HIT_DICE } from '../utils/roleInput';
+import { DEFAULT_HIT_DIE, DEFAULT_SUBROLE_LEVEL, MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES } from '../utils/roleInput';
 import { MAX_ROLE_COLUMNS, ROLE_COLUMN_FORMATS, ROLE_COLUMN_NAME_MAX_LENGTH } from '../utils/roleColumns';
 const setSlug = require('../utils/setSlug');
 
@@ -126,11 +126,10 @@ const roleSchema = new Schema<RoleDocument>(
     hitDie: {
       type: Number,
       required: true,
-      default: 8,
-      enum: {
-        values: ROLE_HIT_DICE,
-        message: `hitDie must be one of ${ROLE_HIT_DICE.join(', ')}`
-      }
+      default: DEFAULT_HIT_DIE,
+      // One of the system's gameplay.hitDice (checked by parseRoleInput)
+      min: 2,
+      max: 100
     },
     // The level the subrole is chosen at, 1 to the system's max level
     // (checked by parseRoleInput; lowering a max level below it is refused)

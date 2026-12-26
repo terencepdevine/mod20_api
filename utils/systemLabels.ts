@@ -1,45 +1,38 @@
-import { SystemEntityLabel, SystemLabels } from '@mod20/types';
+import { LabelledEntity, SystemEntityLabel, SystemLabels } from '@mod20/types';
+// The shared defaults and plural rule (runtime code in mod20_types, compiled
+// with the API into dist/mod20_types), so the API and client can't differ
+import { entityLabel, LABEL_MAX_LENGTH, LABELLED_ENTITIES } from '../../mod20_types/src/SystemLabels';
 
 const AppError = require('./appError');
 
-const LABEL_MAX_LENGTH = 30;
-
-// Entities a system can rename
-const LABELLED_ENTITIES = ['race', 'role', 'subrole', 'equipment', 'feat', 'background'] as const;
-
-type LabelledEntity = (typeof LABELLED_ENTITIES)[number];
-
-const LABEL_DEFAULTS: Record<LabelledEntity, Required<SystemEntityLabel>> = {
-  race: { singular: 'Race', plural: 'Races' },
-  role: { singular: 'Role', plural: 'Roles' },
-  subrole: { singular: 'Subrole', plural: 'Subroles' },
-  equipment: { singular: 'Equipment', plural: 'Equipment' },
-  feat: { singular: 'Feat', plural: 'Feats' },
-  // A sci-fi system might say "Origin"
-  background: { singular: 'Background', plural: 'Backgrounds' }
-};
+export { LABELLED_ENTITIES };
 
 /**
  * The plural display name of an entity, e.g. "Classes" for roles, for text the
- * API builds (navigation). Matches the client's getEntityLabel: a singular
- * alone gets an "s" unless it already ends in one.
+ * API builds (navigation): the system's label, or the shared default.
  */
-export const getPluralLabel = (labels: SystemLabels | undefined, entity: LabelledEntity): string => {
-  const label = labels?.[entity];
-  if (label?.plural) return label.plural;
-  if (label?.singular) return /s$/i.test(label.singular) ? label.singular : `${label.singular}s`;
-  return LABEL_DEFAULTS[entity].plural;
-};
+export const getPluralLabel = (labels: SystemLabels | undefined, entity: LabelledEntity): string =>
+  entityLabel(labels, entity, true);
 
 /**
  * Validates SystemLabels from a request and returns only the labels that are
  * set (trimmed, non-empty), or null when none are, so defaults are never
- * stored. Throws a 400 for anything that isn't short text.
+ * stored. Throws a 400 for an entity that can't be labelled, or anything
+ * that isn't short text.
  */
 export const parseSystemLabels = (raw: unknown): SystemLabels | null => {
   if (raw === null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AppError('labels must be an object', 400);
+  }
+
+  const unknown = Object.keys(raw).filter((key) => !(LABELLED_ENTITIES as string[]).includes(key));
+  if (unknown.length) {
+    throw new AppError(
+      `labels can't set ${unknown.join(', ')}. A system can label ${LABELLED_ENTITIES.join(', ')}`,
+      400,
+      `labels.${unknown[0]}`
+    );
   }
 
   const labels: SystemLabels = {};

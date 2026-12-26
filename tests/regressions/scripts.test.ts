@@ -269,6 +269,64 @@ it('convertRecharges seeds the list and turns stored rests into its items', asyn
   expect(again).toMatch(/0 recharges list\(s\) to seed and 0 document\(s\) to convert; 1 document\(s\) left alone/);
 });
 
+it('convertArmor moves armor onto the system\'s Dexterity, Strength and Stealth, and lists what it can\'t match', async () => {
+  const id = () => new mongoose.Types.ObjectId();
+  const [fiveE, noDex] = [id(), id()];
+  const [dexterity, strength, stealth, noDexStrength] = [id(), id(), id(), id()];
+  const db = mongoose.connection;
+  await db.collection('abilities').insertMany([
+    { _id: dexterity, system: fiveE, name: 'Dexterity', abbr: 'DEX', slug: 'dexterity-convert' },
+    { _id: strength, system: fiveE, name: 'strength', abbr: 'STR', slug: 'strength-convert' },
+    { _id: noDexStrength, system: noDex, name: 'Strength', abbr: 'STR', slug: 'strength-nodex' }
+  ]);
+  await db.collection('skills').insertOne({ _id: stealth, system: fiveE, name: 'Stealth', slug: 'stealth-convert' });
+  const equipment = db.collection('equipment');
+  const category = id();
+  await equipment.insertMany([
+    {
+      name: 'Old Half Plate', slug: 'old-half-plate', system: fiveE, type: 'armor',
+      armor: { category, armorClass: { base: 15, addDex: true, dexMax: 2, isBonus: false }, stealthDisadvantage: true }
+    },
+    {
+      name: 'Old Plate', slug: 'old-plate', system: fiveE, type: 'armor',
+      armor: { category, armorClass: { base: 18, addDex: false, isBonus: false }, strengthRequirement: 15, stealthDisadvantage: true }
+    },
+    {
+      name: 'Old Shield', slug: 'old-shield', system: fiveE, type: 'armor',
+      armor: { category, armorClass: { base: 2, addDex: false, isBonus: true }, stealthDisadvantage: false }
+    },
+    {
+      name: 'Old Leather', slug: 'old-leather', system: noDex, type: 'armor',
+      armor: { category, armorClass: { base: 11, addDex: true, isBonus: false }, stealthDisadvantage: false }
+    }
+  ]);
+
+  const dry = runScript('convertArmor.js');
+  expect(dry).toMatch(/Old Half Plate: adds Dexterity \(max 2\), Disadvantage on Stealth/);
+  expect(dry).toMatch(/Old Plate: needs Strength 15, Disadvantage on Stealth/);
+  expect(dry).toMatch(/Old Shield: adds nothing \(old fields removed\)/);
+  expect(dry).toMatch(/Old Leather: NEEDS an ability named Dexterity in its system; left alone/);
+  expect((await equipment.findOne({ name: 'Old Plate' }))?.armor.strengthRequirement).toBe(15);
+
+  runScript('convertArmor.js', true);
+  expect((await equipment.findOne({ name: 'Old Half Plate' }))?.armor).toEqual({
+    category,
+    armorClass: { base: 15, isBonus: false, ability: { ability: dexterity, max: 2 } },
+    disadvantageSkill: stealth
+  });
+  expect((await equipment.findOne({ name: 'Old Plate' }))?.armor).toEqual({
+    category,
+    armorClass: { base: 18, isBonus: false },
+    requirement: { ability: strength, score: 15 },
+    disadvantageSkill: stealth
+  });
+  expect((await equipment.findOne({ name: 'Old Shield' }))?.armor).toEqual({ category, armorClass: { base: 2, isBonus: true } });
+  expect((await equipment.findOne({ name: 'Old Leather' }))?.armor.armorClass.addDex).toBe(true);
+
+  const again = runScript('convertArmor.js');
+  expect(again).toMatch(/0 armor item\(s\) to convert; 1 left alone/);
+});
+
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
   const systems = mongoose.connection.collection('systems');
   const characterId = new mongoose.Types.ObjectId();
