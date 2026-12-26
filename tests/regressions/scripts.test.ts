@@ -163,6 +163,50 @@ it('convertPowerDetails converts shapes, unit plurals and powers, and lists seco
   expect(again).toMatch(/0 shape\(s\), 0 unit plural\(s\) and 0 power\(s\) to convert/);
 });
 
+it('updateSystemListDetails updates old seeded conditions and sizes, and sets a default creature type', async () => {
+  const id = () => new mongoose.Types.ObjectId();
+  const [metric, bare] = [id(), id()];
+  await mongoose.connection.collection('systems').insertMany([
+    { _id: metric, name: 'Old Lists', gameplay: { units: { distance: { name: 'meter', plural: 'meters', abbreviation: 'm' } } } },
+    { _id: bare, name: 'No Humanoid', gameplay: { units: { distance: { name: 'foot', plural: 'feet', abbreviation: 'ft' } } } }
+  ]);
+  const listItems = mongoose.connection.collection('systemlistitems');
+  const item = (system: mongoose.Types.ObjectId, kind: string, name: string, fields: Record<string, unknown> = {}) => ({
+    _id: id(), system, kind, name, slug: name.toLowerCase(), order: 0, ...fields
+  });
+  await listItems.insertMany([
+    item(metric, 'conditions', 'Prone', {
+      description:
+        '<p>You can only crawl until you stand up, and your attack rolls have disadvantage. Attacks against you have advantage from within 5 feet and disadvantage from farther away.</p>'
+    }),
+    item(metric, 'conditions', 'Stunned', { description: '<p>Our own stunned.</p>' }),
+    item(metric, 'sizes', 'Large', { description: '<p>Occupies a 10 by 10 foot space.</p>' }),
+    item(metric, 'sizes', 'Tiny', { description: '<p>Our own tiny.</p>', space: 2 }),
+    item(metric, 'creature-types', 'Humanoid'),
+    item(bare, 'creature-types', 'Beast')
+  ]);
+
+  const dry = runScript('updateSystemListDetails.js');
+  expect(dry).toMatch(/System Old Lists: 2024 text for Prone/);
+  expect(dry).toMatch(/System Old Lists: left alone \(edited\): Stunned/);
+  expect(dry).toMatch(/System Old Lists: size Large: space 10, carryMultiplier 2, short description/);
+  expect(dry).toMatch(/System Old Lists: size Tiny: carryMultiplier 0.5\n/);
+  expect(dry).toMatch(/System Old Lists: default creature type Humanoid/);
+  expect(dry).toMatch(/System No Humanoid: NO Humanoid/);
+  expect((await listItems.findOne({ system: metric, slug: 'large' }))?.space).toBeUndefined();
+
+  runScript('updateSystemListDetails.js', true);
+  expect((await listItems.findOne({ system: metric, slug: 'prone' }))?.description).toMatch(/Advantage from within 5 meters,/);
+  expect((await listItems.findOne({ system: metric, slug: 'stunned' }))?.description).toBe('<p>Our own stunned.</p>');
+  expect(await listItems.findOne({ system: metric, slug: 'large' })).toMatchObject({ space: 10, carryMultiplier: 2, description: '<p>Fills 2 by 2 squares.</p>' });
+  expect(await listItems.findOne({ system: metric, slug: 'tiny' })).toMatchObject({ space: 2, carryMultiplier: 0.5, description: '<p>Our own tiny.</p>' });
+  expect((await listItems.findOne({ system: metric, slug: 'humanoid' }))?.isDefault).toBe(true);
+
+  const again = runScript('updateSystemListDetails.js');
+  expect(again).toMatch(/0 condition\(s\), 0 size\(s\) and 0 default creature type\(s\) to update; 1 edited condition\(s\) left alone; \d+ system\(s\) have no default creature type/);
+  expect(again).toMatch(/System No Humanoid: NO Humanoid/);
+});
+
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
   const systems = mongoose.connection.collection('systems');
   const characterId = new mongoose.Types.ObjectId();

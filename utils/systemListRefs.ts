@@ -337,14 +337,10 @@ export const assertSystemListItems = async (
 };
 
 /**
- * Id of a system's list item by slug (e.g. the 'humanoid' creature type),
- * or null when the system has no such item.
+ * Id of the default item of a system's list (SYSTEM_LIST_KINDS_WITH_DEFAULT:
+ * the Humanoid creature type), or null when the list has none.
  */
-export const findSystemListItemId = async (
-  systemId: Types.ObjectId,
-  kind: SystemListKind,
-  slug: string
-): Promise<Types.ObjectId | null> => {
-  const item = await SystemListItem.findOne({ system: systemId, kind, slug }, '_id');
+export const findDefaultListItemId = async (systemId: Types.ObjectId, kind: SystemListKind): Promise<Types.ObjectId | null> => {
+  const item = await SystemListItem.findOne({ system: systemId, kind, isDefault: true }, '_id');
   return item?._id ?? null;
 };

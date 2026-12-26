@@ -5,7 +5,7 @@ import {
   RaceLoreSectionInput,
   SystemListKind
 } from '@mod20/types';
-import { assertSystemListItem, assertSystemListItems, findSystemListItemId } from './systemListRefs';
+import { assertSystemListItem, assertSystemListItems, findDefaultListItemId } from './systemListRefs';
 import { parseCharacterSheets, parseOrderedImages } from './mediaInput';
 import { assertMediaInSystem } from './mediaRefs';
 import { parseProficiencyGrants } from './proficiencyGrants';
@@ -23,9 +23,6 @@ import { atField, FieldError, FieldErrors } from './fieldErrors';
 import { parseFeatureChoices, parseFeatureUses } from './featureInput';
 
 const AppError = require('./appError');
-
-// New races are Humanoid unless the request says otherwise
-const DEFAULT_CREATURE_TYPE_SLUG = 'humanoid';
 
 /**
  * The highest character level in a system. The system exists (findSystemId
@@ -723,22 +720,36 @@ export const parseRaceInput = async (
   const parent = await applyRaceHierarchy(data, systemId, current);
 
   // Creature type from the system's list. A new subrace defaults to its
-  // parent's, any other new race to Humanoid.
+  // parent's, any other new race to the list's default item (Humanoid).
   if (!current && !data.creatureType) {
-    data.creatureType = parent
-      ? parent.creatureType
-      : await findSystemListItemId(systemId, 'creature-types', DEFAULT_CREATURE_TYPE_SLUG);
+    data.creatureType = parent ? parent.creatureType : await findDefaultListItemId(systemId, 'creature-types');
+    if (!data.creatureType) {
+      throw new AppError(
+        "A race needs a creature type (creatureType), since this system's creature types have no default",
+        400,
+        'creatureType'
+      );
+    }
   }
   if (data.creatureType) {
     await assertSystemListItem(systemId, 'creature-types', String(data.creatureType), 'Creature type');
   }
 
-  // Size choices from the system's list, with an optional plain text note
+  // Size choices from the system's list, with an optional plain text note.
+  // The note can stand alone ("Your size depends on your form"); null
+  // clears both.
   if (has('size')) {
-    const { options, description } = (data.size ?? {}) as Record<string, unknown>;
-    await assertSystemListItems(systemId, 'sizes', options, 'Size options');
-    const note = optionalText(description, SIZE_DESCRIPTION_MAX_LENGTH, 'Size description');
-    data.size = { options, ...(note && { description: note }) };
+    if (data.size === null) {
+      data.size = { options: [] };
+    } else {
+      if (typeof data.size !== 'object' || Array.isArray(data.size)) {
+        throw new AppError('size must be { options, description } or null', 400, 'size');
+      }
+      const { options = [], description } = data.size as Record<string, unknown>;
+      await assertSystemListItems(systemId, 'sizes', options, 'Size options');
+      const note = optionalText(description, SIZE_DESCRIPTION_MAX_LENGTH, 'Size description');
+      data.size = { options, ...(note && { description: note }) };
+    }
   }
 
   return { data, parent };
