@@ -1,11 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose, { ClientSession, Types } from 'mongoose';
-import { SystemListItemInput, SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
+import { AreaMeasurement, SystemListItemInput, SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
 import { findSystemId } from '../utils/systemScope';
 import {
+  AREA_MEASUREMENTS,
+  AREA_MEASUREMENTS_MAX,
   isSystemListKind,
   SYSTEM_LIST_KINDS,
   SYSTEM_LIST_KINDS_WITH_DEFAULT,
+  SYSTEM_LIST_KINDS_WITH_MEASUREMENTS,
   SYSTEM_LIST_KINDS_WITH_TIME_KIND,
   SYSTEM_LIST_LINK_FIELDS,
   SYSTEM_LIST_LINKS,
@@ -32,6 +35,7 @@ interface ParsedItem {
   isDefault: boolean;
   link?: string; // The linked item's id, stored in the kind's SYSTEM_LIST_LINKS field
   timeKind?: TimeUnitKind; // time-units only
+  measurements?: AreaMeasurement[]; // area-shapes only
   order: number;
 }
 
@@ -73,7 +77,8 @@ exports.getSystemLists = catchAsync(async (req: Request, res: Response) => {
  * (SYSTEM_LIST_LINKS) allow an id in the link's field on any item, such as a
  * tool's group (checked against the system by checkLinks); other link fields
  * are refused. Time units say what they measure (timeKind: action,
- * reaction or length); other kinds have none.
+ * reaction or length), and area shapes the measurements an area of them has
+ * (1 to 3 distinct, in order); other kinds have neither.
  */
 const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const items = (body as { items?: unknown })?.items;
@@ -86,6 +91,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const allowsDefault = SYSTEM_LIST_KINDS_WITH_DEFAULT.includes(kind);
   const linkField = SYSTEM_LIST_LINKS[kind]?.field;
   const hasTimeKind = SYSTEM_LIST_KINDS_WITH_TIME_KIND.includes(kind);
+  const hasMeasurements = SYSTEM_LIST_KINDS_WITH_MEASUREMENTS.includes(kind);
   let defaultName: string | null = null;
 
   return items.map((raw: unknown, order: number) => {
@@ -141,6 +147,24 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
     }
     if (!hasTimeKind && timeKind !== undefined) throw new AppError(`The ${kind} list has no timeKind`, 400);
 
+    const { measurements } = input;
+    if (hasMeasurements) {
+      if (
+        !Array.isArray(measurements) ||
+        measurements.length < 1 ||
+        measurements.length > AREA_MEASUREMENTS_MAX ||
+        !measurements.every((measurement) => AREA_MEASUREMENTS.includes(measurement)) ||
+        new Set(measurements).size !== measurements.length
+      ) {
+        throw new AppError(
+          `"${trimmedName}": measurements must be 1 to ${AREA_MEASUREMENTS_MAX} distinct of ${AREA_MEASUREMENTS.join(', ')}`,
+          400
+        );
+      }
+    } else if (measurements !== undefined) {
+      throw new AppError(`The ${kind} list has no measurements`, 400);
+    }
+
     // Rich text; an empty editor ("<p></p>") means none
     const cleanDescription = parseRichText(description, `${position} description`);
 
@@ -152,6 +176,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       isDefault: isDefault === true,
       link: link || undefined,
       ...(hasTimeKind && { timeKind: timeKind as TimeUnitKind }),
+      ...(hasMeasurements && { measurements: measurements as AreaMeasurement[] }),
       order
     };
   });
@@ -173,6 +198,36 @@ const checkLinks = async (systemId: Types.ObjectId, kind: SystemListKind, items:
 };
 
 /**
+ * Throws a 400 when a shape's measurements change while powers use it: their
+ * areas have exactly the shape's measurements (a Cylinder's radius and
+ * height). Reordering them is fine.
+ */
+const assertMeasurementsFitPowers = async (
+  existing: Array<{ _id: Types.ObjectId; name: string; measurements?: AreaMeasurement[] }>,
+  items: ParsedItem[],
+  session: ClientSession
+) => {
+  const Power = require('../models/powerModel');
+  for (const doc of existing) {
+    const item = items.find((entry) => entry.id === doc._id.toString());
+    if (!item?.measurements) continue;
+    const before = doc.measurements ?? [];
+    const removed = before.filter((measurement) => !item.measurements!.includes(measurement));
+    const added = item.measurements.filter((measurement) => !before.includes(measurement));
+    if (!removed.length && !added.length) continue;
+    const powers: Array<{ name: string }> = await Power.find({ 'area.shape': doc._id }, 'name', { skipPopulation: true })
+      .sort({ name: 1 })
+      .session(session)
+      .lean();
+    if (!powers.length) continue;
+    const change = removed.length
+      ? `remove ${removed.join(' and ')} from ${doc.name}`
+      : `add ${added.join(' and ')} to ${doc.name} (their areas would have no ${added.join(' or ')})`;
+    throw new AppError(`Can't ${change} while these powers use it: ${powers.map((power) => power.name).join(', ')}`, 400, `items.${item.order}.measurements`);
+  }
+};
+
+/**
  * Replaces a system's list inside one transaction: removed items are deleted,
  * existing items are renamed/reordered and new items are created.
  */
@@ -182,8 +237,13 @@ const replaceList = async (
   items: ParsedItem[],
   session: ClientSession
 ) => {
-  const existing: Array<{ _id: Types.ObjectId; slug: string; name: string; timeKind?: TimeUnitKind }> =
-    await SystemListItem.find({ system: systemId, kind }, '_id slug name timeKind').session(session);
+  const existing: Array<{
+    _id: Types.ObjectId;
+    slug: string;
+    name: string;
+    timeKind?: TimeUnitKind;
+    measurements?: AreaMeasurement[];
+  }> = await SystemListItem.find({ system: systemId, kind }, '_id slug name timeKind measurements').session(session).lean();
   const existingSlugs = new Map(existing.map((doc) => [doc._id.toString(), doc.slug]));
 
   const unknown = items.find((item) => item.id && !existingSlugs.has(item.id));
@@ -212,6 +272,8 @@ const replaceList = async (
     }
   }
 
+  await assertMeasurementsFitPowers(existing, items, session);
+
   // Renamed items first take their own id as a temporary slug, so names can be
   // swapped or shuffled without tripping the unique (system, kind, slug) index.
   const renamedIds = items
@@ -229,18 +291,20 @@ const replaceList = async (
   // isDefault only as true, and the kind's link
   const linkField: SystemListLinkField | undefined = SYSTEM_LIST_LINKS[kind]?.field;
   for (const item of items) {
-    const { id, description, isDefault, link, timeKind, ...fields } = item;
+    const { id, description, isDefault, link, timeKind, measurements, ...fields } = item;
     const optional = {
       ...(description && { description }),
       ...(isDefault && { isDefault }),
       ...(linkField && link && { [linkField]: link }),
-      ...(timeKind && { timeKind })
+      ...(timeKind && { timeKind }),
+      ...(measurements && { measurements })
     };
     const unset = {
       ...(!description && { description: '' }),
       ...(!isDefault && { isDefault: '' }),
       ...(linkField && !link && { [linkField]: '' }),
-      ...(!timeKind && { timeKind: '' })
+      ...(!timeKind && { timeKind: '' }),
+      ...(!measurements && { measurements: '' })
     };
     if (id) {
       await SystemListItem.updateOne(

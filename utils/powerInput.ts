@@ -1,11 +1,16 @@
 import { Types } from 'mongoose';
 import {
+  AreaMeasurement,
   PowerAttack,
   PowerDurationType,
+  PowerEffectKind,
   PowerRangeType,
+  PowerRangeUnit,
+  PowerSaveEffect,
   PowerSystemLabels,
   PowerSystemRules,
   SystemListKind,
+  SystemUnits,
   TimeUnitKind
 } from '@mod20/types';
 import { OrderedImage, parseOrderedImages } from './mediaInput';
@@ -14,20 +19,29 @@ import { findPowerGrantUsers } from './powerGrantRefs';
 import { parseRichText } from './richText';
 import { isHexId } from './objectId';
 
-import { FieldErrors } from './fieldErrors';
+import { atField, FieldErrors } from './fieldErrors';
 
 const AppError = require('./appError');
 
 export const POWER_NAME_MIN_LENGTH = 2;
 export const POWER_NAME_MAX_LENGTH = 60;
 export const POWER_AMOUNT_MAX = 999; // Casting time and duration amounts, resource costs
-export const POWER_DISTANCE_MAX = 99999; // Ranges and area sizes, in the system's distance unit
-export const REACTION_TRIGGER_MAX_LENGTH = 300;
+export const POWER_DISTANCE_MAX = 99999; // Ranges and area measurements, in the system's units
+export const TRIGGER_MAX_LENGTH = 300;
+export const POWER_EFFECTS_MAX = 6;
+export const DICE_COUNT_MAX = 99;
+export const DICE_SIDES_MIN = 2;
+export const DICE_SIDES_MAX = 100;
+export const FLAT_AMOUNT_MAX = 999;
 export const COMPONENT_DETAILS_MAX_LENGTH = 500;
 export const COMPONENT_COST_MAX = 999999;
 export const RANGE_TYPES: readonly PowerRangeType[] = ['self', 'touch', 'distance', 'sight', 'unlimited', 'special'];
 export const DURATION_TYPES: readonly PowerDurationType[] = ['instantaneous', 'time', 'untilDispelled', 'special'];
 export const POWER_ATTACKS: readonly PowerAttack[] = ['melee', 'ranged'];
+export const RANGE_UNITS: readonly PowerRangeUnit[] = ['distance', 'longDistance'];
+export const EFFECT_KINDS: readonly PowerEffectKind[] = ['damage', 'healing'];
+export const SAVE_EFFECTS: readonly PowerSaveEffect[] = ['none', 'half', 'special'];
+const EFFECT_FIELDS = ['kind', 'dice', 'addAbility', 'damageTypes', 'perHigherTier', 'atLevels'];
 
 /** The power system a power is checked against, as stored */
 export interface PowerSystemContext {
@@ -47,6 +61,16 @@ export interface PowerSystemContext {
   resourceTables: Array<{ kind: string }>;
 }
 
+/** A damage or healing effect as stored */
+export interface StoredPowerEffect {
+  kind: PowerEffectKind;
+  dice: string | number;
+  addAbility: boolean;
+  damageTypes: Array<string | Types.ObjectId>;
+  perHigherTier?: string | number;
+  atLevels: Array<{ level: number; dice: string | number }>;
+}
+
 /** The stored power an update is checked against */
 export interface StoredPower {
   _id: Types.ObjectId;
@@ -54,6 +78,18 @@ export interface StoredPower {
   tier: number;
   higherTiers?: string;
   tierZeroUpgrade?: string;
+  effects: StoredPowerEffect[];
+  savingThrow: Types.ObjectId | null;
+  saveEffect: PowerSaveEffect | null;
+}
+
+/** What of the game system a power is checked against */
+interface SystemContext {
+  gameplay: {
+    maxLevel: number;
+    units: SystemUnits;
+    currencies: Array<{ _id: Types.ObjectId }>;
+  };
 }
 
 type StoredComponentUse = {
@@ -98,15 +134,17 @@ const idList = (value: unknown, label: string): string[] => {
   return value;
 };
 
-/** A list item of the system's kind, with its fields (a time unit's timeKind) */
+/** A list item of the system's kind, with its fields (a time unit's timeKind, a shape's measurements) */
 const findListItem = async (
   systemId: Types.ObjectId,
   kind: SystemListKind,
   id: unknown,
   label: string
-): Promise<{ _id: Types.ObjectId; name: string; timeKind?: TimeUnitKind }> => {
+): Promise<{ _id: Types.ObjectId; name: string; timeKind?: TimeUnitKind; measurements?: AreaMeasurement[] }> => {
   const SystemListItem = require('../models/systemListItemModel');
-  const item = isId(id) ? await SystemListItem.findOne({ _id: id, system: systemId, kind }, 'name timeKind').lean() : null;
+  const item = isId(id)
+    ? await SystemListItem.findOne({ _id: id, system: systemId, kind }, 'name timeKind measurements').lean()
+    : null;
   if (!item) throw new AppError(`${label} must be one of this system's ${kind}`, 400);
   return item;
 };
@@ -166,30 +204,138 @@ const parseLists = async (
   problems.throwIfAny();
 };
 
+const isBlank = (value: unknown) => value === undefined || value === null || value === '';
+
+/**
+ * A casting time. An action or reaction unit can have a trigger (when it is
+ * taken); a reaction needs one. A length of time (10 Minutes) has none.
+ */
 const parseCastingTime = async (raw: unknown, systemId: Types.ObjectId) => {
   const input = asObject(raw, 'castingTime');
   const amount = whole(input.amount, 1, POWER_AMOUNT_MAX, 'castingTime.amount');
   const unit = await findListItem(systemId, 'time-units', input.unit, 'castingTime.unit');
-  if (unit.timeKind === 'reaction') {
-    return {
-      amount,
-      unit: unit._id.toString(),
-      reactionTrigger: text(input.reactionTrigger, REACTION_TRIGGER_MAX_LENGTH, 'castingTime.reactionTrigger')
-    };
+  if (unit.timeKind === 'length') {
+    if (!isBlank(input.trigger)) throw new AppError(`castingTime.trigger is for actions and reactions, not ${unit.name}`, 400);
+    return { amount, unit: unit._id.toString() };
   }
-  if (input.reactionTrigger !== undefined && input.reactionTrigger !== null && input.reactionTrigger !== '') {
-    throw new AppError(`castingTime.reactionTrigger is only for reactions, not ${unit.name}`, 400);
+  if (isBlank(input.trigger)) {
+    if (unit.timeKind === 'reaction') throw new AppError(`A ${unit.name} needs its trigger (castingTime.trigger)`, 400);
+    return { amount, unit: unit._id.toString() };
   }
-  return { amount, unit: unit._id.toString() };
+  return { amount, unit: unit._id.toString(), trigger: text(input.trigger, TRIGGER_MAX_LENGTH, 'castingTime.trigger') };
 };
 
-const parseRange = (raw: unknown) => {
+/** A range; a distance is in the system's distance or long distance unit */
+const parseRange = (raw: unknown, units: SystemUnits) => {
   const input = asObject(raw, 'range');
   const type = input.type as PowerRangeType;
   if (!RANGE_TYPES.includes(type)) throw new AppError(`range.type must be one of ${RANGE_TYPES.join(', ')}`, 400);
-  if (type === 'distance') return { type, distance: whole(input.distance, 1, POWER_DISTANCE_MAX, 'range.distance') };
-  if (input.distance !== undefined && input.distance !== null) throw new AppError('range.distance is only for a distance range', 400);
-  return { type };
+  if (type !== 'distance') {
+    if (!isBlank(input.distance) || !isBlank(input.unit)) throw new AppError('range.distance and unit are only for a distance range', 400);
+    return { type };
+  }
+  const distance = whole(input.distance, 1, POWER_DISTANCE_MAX, 'range.distance');
+  const unit = input.unit as PowerRangeUnit;
+  if (!RANGE_UNITS.includes(unit)) throw new AppError('range.unit must be "distance" or "longDistance"', 400);
+  if (unit === 'longDistance' && !units.longDistance) {
+    throw new AppError("range.unit: this system has no long distance unit; add one in the system's units", 400);
+  }
+  return { type, distance, unit };
+};
+
+/** An area: a shape of the system, with exactly the measurements it lists */
+const parseArea = async (raw: unknown, systemId: Types.ObjectId) => {
+  const area = asObject(raw, 'area');
+  const shape = await findListItem(systemId, 'area-shapes', area.shape, 'area.shape');
+  const needed = shape.measurements ?? [];
+  const input = asObject(area.measurements, 'area.measurements');
+  const extra = Object.keys(input).find((key) => !needed.includes(key as AreaMeasurement));
+  if (extra) throw new AppError(`A ${shape.name} has no ${extra}; it measures ${needed.join(' and ')}`, 400, `measurements.${extra}`);
+  const measurements: Partial<Record<AreaMeasurement, number>> = {};
+  for (const measurement of needed) {
+    measurements[measurement] = atField(`measurements.${measurement}`, () =>
+      whole(input[measurement], 1, POWER_DISTANCE_MAX, `A ${shape.name}'s ${measurement}`)
+    );
+  }
+  return { shape: shape._id.toString(), measurements };
+};
+
+/** Dice ("8d6": 1 to 99 dice of 2 to 100 sides) or a flat number (1 to 999) */
+const parseDice = (value: unknown, label: string): string | number => {
+  if (typeof value === 'number') return whole(value, 1, FLAT_AMOUNT_MAX, label);
+  const match = typeof value === 'string' ? /^(\d+)d(\d+)$/.exec(value.trim()) : null;
+  const count = Number(match?.[1]);
+  const sides = Number(match?.[2]);
+  if (!match || count < 1 || count > DICE_COUNT_MAX || sides < DICE_SIDES_MIN || sides > DICE_SIDES_MAX) {
+    throw new AppError(
+      `${label} must be dice such as "8d6" (1 to ${DICE_COUNT_MAX} dice of ${DICE_SIDES_MIN} to ${DICE_SIDES_MAX} sides) or a number from 1 to ${FLAT_AMOUNT_MAX}`,
+      400
+    );
+  }
+  return `${count}d${sides}`;
+};
+
+/**
+ * Damage and healing effects, at most 6. Damage has one or more of the
+ * system's damage types (more than one: the caster picks), healing none.
+ * atLevels are ascending levels from 2 to the max level; the tier rules
+ * (perHigherTier for tier 1 and up, atLevels for tier 0) are checked against
+ * the final tier by parsePowerInput.
+ */
+const parseEffects = async (raw: unknown, systemId: Types.ObjectId, maxLevel: number): Promise<StoredPowerEffect[]> => {
+  if (!Array.isArray(raw) || raw.length > POWER_EFFECTS_MAX) {
+    throw new AppError(`effects must be a list of at most ${POWER_EFFECTS_MAX}`, 400);
+  }
+  const effects: StoredPowerEffect[] = [];
+  for (const [index, entry] of raw.entries()) {
+    effects.push(
+      await atField(String(index), async () => {
+        const position = `Effect ${index + 1}`;
+        const input = asObject(entry, position);
+        const unknown = Object.keys(input).find((key) => !EFFECT_FIELDS.includes(key));
+        if (unknown) throw new AppError(`${position}: unknown field ${unknown}`, 400, unknown);
+
+        const kind = input.kind as PowerEffectKind;
+        if (!EFFECT_KINDS.includes(kind)) throw new AppError(`${position}: kind must be "damage" or "healing"`, 400, 'kind');
+        const dice = atField('dice', () => parseDice(input.dice, `${position}: dice`));
+        const addAbility = input.addAbility ?? false;
+        if (typeof addAbility !== 'boolean') throw new AppError(`${position}: addAbility must be true or false`, 400, 'addAbility');
+
+        const damageTypes = await atField('damageTypes', () =>
+          assertListItems(systemId, 'damage-types', input.damageTypes ?? [], `${position}: damageTypes`)
+        );
+        if (kind === 'damage' && !damageTypes.length) {
+          throw new AppError(`${position}: damage needs a damage type (more than one lets the caster pick)`, 400, 'damageTypes');
+        }
+        if (kind === 'healing' && damageTypes.length) {
+          throw new AppError(`${position}: healing has no damage types`, 400, 'damageTypes');
+        }
+
+        const effect: StoredPowerEffect = { kind, dice, addAbility, damageTypes, atLevels: [] };
+        if (!isBlank(input.perHigherTier)) {
+          effect.perHigherTier = atField('perHigherTier', () => parseDice(input.perHigherTier, `${position}: perHigherTier`));
+        }
+        if (input.atLevels !== undefined) {
+          effect.atLevels = atField('atLevels', () => {
+            if (!Array.isArray(input.atLevels)) throw new AppError(`${position}: atLevels must be a list`, 400);
+            let previous = 1;
+            return input.atLevels.map((step: unknown, stepIndex: number) =>
+              atField(String(stepIndex), () => {
+                const values = asObject(step, `${position}: atLevels ${stepIndex + 1}`);
+                const level = atField('level', () =>
+                  whole(values.level, previous + 1, maxLevel, `${position}: each atLevels level (ascending, up to the max level)`)
+                );
+                previous = level;
+                return { level, dice: atField('dice', () => parseDice(values.dice, `${position}: atLevels dice`)) };
+              })
+            );
+          });
+        }
+        return effect;
+      })
+    );
+  }
+  return effects;
 };
 
 const parseDuration = async (raw: unknown, systemId: Types.ObjectId, powerSystem: PowerSystemContext) => {
@@ -211,14 +357,8 @@ const parseDuration = async (raw: unknown, systemId: Types.ObjectId, powerSystem
   return { type, amount, unit: unit._id.toString(), concentration };
 };
 
-const parseComponents = async (raw: unknown, systemId: Types.ObjectId, powerSystem: PowerSystemContext) => {
+const parseComponents = (raw: unknown, system: SystemContext, powerSystem: PowerSystemContext) => {
   if (!Array.isArray(raw)) throw new AppError('components must be a list', 400);
-  const System = require('../models/systemModel');
-  const system: { gameplay: { currencies: Array<{ _id: Types.ObjectId }> } } | null = await System.findById(
-    systemId,
-    'gameplay.currencies',
-    { skipPopulation: true }
-  ).lean();
   const seen = new Set<string>();
 
   return raw.map((entry: unknown, index: number): StoredComponentUse => {
@@ -237,7 +377,7 @@ const parseComponents = async (raw: unknown, systemId: Types.ObjectId, powerSyst
       if (!component.hasCost) throw new AppError(`${component.name} has no cost`, 400);
       const cost = asObject(input.cost, `${component.name}: cost`);
       const amount = whole(cost.amount, 1, COMPONENT_COST_MAX, `${component.name}: cost.amount`);
-      const currency = system?.gameplay.currencies.find((item) => isId(cost.currency) && item._id.equals(cost.currency));
+      const currency = system.gameplay.currencies.find((item) => isId(cost.currency) && item._id.equals(cost.currency));
       if (!currency) throw new AppError(`${component.name}: cost must be in one of this system's currencies`, 400);
       use.cost = { amount, currency: currency._id.toString() };
     }
@@ -270,6 +410,12 @@ const optionalRichText = (input: Fields, field: string, changes: PowerChanges) =
  * - resourceCost only when the power system has a pool or capacity table
  * - components: the power system's, each with details, cost and consumed
  *   only where the component allows them
+ * - castingTime.trigger on actions and reactions, required for reactions
+ * - range.unit: distance, or longDistance when the system has that unit
+ * - area: exactly its shape's measurements
+ * - effects (see parseEffects): perHigherTier for tier 1 and up, atLevels for
+ *   tier 0. With effects, damageTypes comes from them and isn't sent.
+ * - saveEffect only with a savingThrow
  */
 export const parsePowerInput = async (
   body: unknown,
@@ -281,6 +427,10 @@ export const parsePowerInput = async (
   const has = (field: string) => input[field] !== undefined;
   const problems = new FieldErrors();
   const changes: PowerChanges = { $set: {}, $unset: {} };
+  const System = require('../models/systemModel');
+  const system: SystemContext = await System.findById(systemId, 'gameplay.maxLevel gameplay.units gameplay.currencies', {
+    skipPopulation: true
+  }).lean();
   const required = (field: string) => {
     if (!stored && !has(field)) problems.add(field, `A power must have ${field === 'castingTime' ? 'a casting time' : `a ${field}`}`);
   };
@@ -339,19 +489,15 @@ export const parsePowerInput = async (
   if (has('castingTime')) await problems.check('castingTime', async () => { changes.$set.castingTime = await parseCastingTime(input.castingTime, systemId); });
 
   required('range');
-  if (has('range')) await problems.check('range', () => { changes.$set.range = parseRange(input.range); });
+  if (has('range')) await problems.check('range', () => { changes.$set.range = parseRange(input.range, system.gameplay.units); });
 
   if (input.area === null) {
     changes.$unset.area = '';
   } else if (has('area')) {
-    await problems.check('area', async () => {
-      const area = asObject(input.area, 'area');
-      const shape = await findListItem(systemId, 'area-shapes', area.shape, 'area.shape');
-      changes.$set.area = { shape: shape._id.toString(), size: whole(area.size, 1, POWER_DISTANCE_MAX, 'area.size') };
-    });
+    await problems.check('area', async () => { changes.$set.area = await parseArea(input.area, systemId); });
   }
 
-  if (has('components')) await problems.check('components', async () => { changes.$set.components = await parseComponents(input.components, systemId, powerSystem); });
+  if (has('components')) await problems.check('components', () => { changes.$set.components = parseComponents(input.components, system, powerSystem); });
 
   required('duration');
   if (has('duration')) await problems.check('duration', async () => { changes.$set.duration = await parseDuration(input.duration, systemId, powerSystem); });
@@ -367,7 +513,21 @@ export const parsePowerInput = async (
     });
   }
 
-  if (has('damageTypes')) await problems.check('damageTypes', async () => { changes.$set.damageTypes = await assertListItems(systemId, 'damage-types', input.damageTypes, 'damageTypes'); });
+  if (has('effects')) {
+    await problems.check('effects', async () => {
+      changes.$set.effects = await parseEffects(input.effects, systemId, system.gameplay.maxLevel);
+    });
+  }
+  const effects = (changes.$set.effects as StoredPowerEffect[] | undefined) ?? stored?.effects ?? [];
+  if (has('damageTypes')) {
+    await problems.check('damageTypes', async () => {
+      if (effects.length) throw new AppError("damageTypes comes from the power's effects; leave it out", 400);
+      changes.$set.damageTypes = await assertListItems(systemId, 'damage-types', input.damageTypes, 'damageTypes');
+    });
+  } else if (changes.$set.effects && effects.length) {
+    // Filled from the effects, each type once, in order
+    changes.$set.damageTypes = [...new Set(effects.flatMap((effect) => effect.damageTypes.map(String)))];
+  }
   if (has('conditions')) await problems.check('conditions', async () => { changes.$set.conditions = await assertListItems(systemId, 'conditions', input.conditions, 'conditions'); });
 
   if (input.savingThrow === null) {
@@ -380,6 +540,22 @@ export const parsePowerInput = async (
       }
       changes.$set.savingThrow = input.savingThrow;
     });
+  }
+
+  if (input.saveEffect === null) {
+    changes.$set.saveEffect = null;
+  } else if (has('saveEffect')) {
+    await problems.check('saveEffect', () => {
+      if (!SAVE_EFFECTS.includes(input.saveEffect as PowerSaveEffect)) {
+        throw new AppError('saveEffect must be "none", "half", "special" or null', 400);
+      }
+      changes.$set.saveEffect = input.saveEffect;
+    });
+  }
+  const savingThrow = 'savingThrow' in changes.$set ? changes.$set.savingThrow : stored?.savingThrow ?? null;
+  const saveEffect = 'saveEffect' in changes.$set ? changes.$set.saveEffect : stored?.saveEffect ?? null;
+  if (saveEffect && !savingThrow && !problems.has('savingThrow')) {
+    problems.add('saveEffect', 'saveEffect says what a successful save does, so it needs a savingThrow (or send saveEffect: null)');
   }
 
   if (input.attack === null) {
@@ -401,6 +577,17 @@ export const parsePowerInput = async (
   if (tier === 0 && final('higherTiers')) problems.add('higherTiers', 'higherTiers is for tier 1 and up; remove it for a tier 0 power');
   if (tier !== undefined && tier > 0 && final('tierZeroUpgrade')) {
     problems.add('tierZeroUpgrade', 'tierZeroUpgrade is for tier 0 powers only; remove it for a higher tier');
+  }
+  // and so do the effects' scaling: per higher tier for 1 and up, at levels for 0
+  if (tier !== undefined && !problems.has('effects')) {
+    effects.forEach((effect, index) => {
+      if (tier === 0 && effect.perHigherTier !== undefined) {
+        problems.add(`effects.${index}.perHigherTier`, `Effect ${index + 1}: perHigherTier is for tier 1 and up; a tier 0 power scales with atLevels`);
+      }
+      if (tier > 0 && effect.atLevels.length) {
+        problems.add(`effects.${index}.atLevels`, `Effect ${index + 1}: atLevels is for tier 0 powers; a higher tier scales with perHigherTier`);
+      }
+    });
   }
 
   problems.throwIfAny();

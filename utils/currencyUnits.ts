@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { SystemUnit, SystemUnits } from '@mod20/types';
+import { SystemLongDistanceUnit, SystemUnit, SystemUnits } from '@mod20/types';
 import { findItemsInUse, ItemReference } from './systemListRefs';
 
 const AppError = require('./appError');
@@ -8,6 +8,8 @@ export const MAX_CURRENCIES = 10;
 export const CURRENCY_NAME_MAX_LENGTH = 30;
 export const ABBREVIATION_MAX_LENGTH = 5;
 export const UNIT_NAME_MAX_LENGTH = 20;
+export const PER_DISTANCE_MIN = 2;
+export const PER_DISTANCE_MAX = 999999;
 
 /**
  * A currency as stored: its _id is what prices point at
@@ -34,9 +36,11 @@ const FIVE_E_CURRENCIES = [
 ];
 const FIVE_E_DISPLAY_CURRENCY = 'GP';
 
-export const DEFAULT_UNITS: SystemUnits = {
-  distance: { name: 'foot', abbreviation: 'ft' },
-  weight: { name: 'pound', abbreviation: 'lb' }
+// A new system's units; existing systems keep theirs
+export const DEFAULT_UNITS: Required<SystemUnits> = {
+  distance: { name: 'foot', plural: 'feet', abbreviation: 'ft' },
+  longDistance: { name: 'mile', plural: 'miles', abbreviation: 'mi', perDistance: 5280 },
+  weight: { name: 'pound', plural: 'pounds', abbreviation: 'lb' }
 };
 
 /**
@@ -141,38 +145,67 @@ export const parseCurrencies = async (raw: unknown, stored: StoredCurrency[]): P
   return { currencies, displayCurrency };
 };
 
-const parseUnit = (raw: unknown, stored: SystemUnit, label: string): SystemUnit => {
-  if (raw === undefined) return stored;
+// A unit's fields sent, each merged over the stored one (all needed for a new unit)
+const parseUnit = (raw: unknown, stored: Partial<SystemUnit>, label: string): SystemUnit => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new AppError(`${label} must be { name, abbreviation }`, 400);
+    throw new AppError(`${label} must be { name, plural, abbreviation }`, 400);
   }
-  const { name, abbreviation } = raw as Record<string, unknown>;
+  const input = raw as Record<string, unknown>;
+  const field = (key: 'name' | 'plural' | 'abbreviation', max: number) =>
+    input[key] === undefined && stored[key] ? stored[key]! : requireText(input[key], max, `${label}.${key}`);
   return {
-    name: name === undefined ? stored.name : requireText(name, UNIT_NAME_MAX_LENGTH, `${label}.name`),
-    abbreviation:
-      abbreviation === undefined
-        ? stored.abbreviation
-        : requireText(abbreviation, ABBREVIATION_MAX_LENGTH, `${label}.abbreviation`)
+    name: field('name', UNIT_NAME_MAX_LENGTH),
+    plural: field('plural', UNIT_NAME_MAX_LENGTH),
+    abbreviation: field('abbreviation', ABBREVIATION_MAX_LENGTH)
   };
 };
 
+const parseLongDistanceUnit = (raw: unknown, stored: Partial<SystemLongDistanceUnit> = {}): SystemLongDistanceUnit => {
+  const unit = parseUnit(raw, stored, 'units.longDistance');
+  const { perDistance } = raw as Record<string, unknown>;
+  const value = perDistance === undefined ? stored.perDistance : perDistance;
+  if (!Number.isInteger(value) || (value as number) < PER_DISTANCE_MIN || (value as number) > PER_DISTANCE_MAX) {
+    throw new AppError(
+      `units.longDistance.perDistance must be a whole number from ${PER_DISTANCE_MIN} to ${PER_DISTANCE_MAX}`,
+      400,
+      'units.longDistance.perDistance'
+    );
+  }
+  return { ...unit, perDistance: value as number };
+};
+
 /**
- * Validates a units save merged over the stored units (feet and pounds by
- * default): each unit has a name of 1 to 20 characters and an abbreviation
- * of 1 to 5. Either unit, or either field, can be left out to keep it.
+ * Validates a units save (SystemUnitsInput) merged over the stored units. A
+ * new system starts with feet, miles and pounds. Each unit has a name and a
+ * plural of 1 to 20 characters and an abbreviation of 1 to 5; the long
+ * distance unit also says how many distance units it is (perDistance, 2 to
+ * 999999). Any unit or field can be left out to keep it; longDistance: null
+ * removes it (parseGameplaySettings refuses that while a power's range uses
+ * it).
  */
 export const parseUnits = (raw: unknown, stored: Partial<SystemUnits> = {}): SystemUnits => {
-  const current: SystemUnits = {
-    distance: stored.distance?.name ? stored.distance : DEFAULT_UNITS.distance,
-    weight: stored.weight?.name ? stored.weight : DEFAULT_UNITS.weight
-  };
+  const isNew = !stored.distance?.name;
+  const current: SystemUnits = isNew
+    ? DEFAULT_UNITS
+    : {
+        distance: stored.distance!,
+        ...(stored.longDistance?.name && { longDistance: stored.longDistance }),
+        weight: stored.weight!
+      };
   if (raw === undefined) return current;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new AppError('units must be { distance, weight }', 400);
+    throw new AppError('units must be { distance, longDistance, weight }', 400);
   }
-  const { distance, weight } = raw as Record<string, unknown>;
+  const { distance, longDistance, weight } = raw as Record<string, unknown>;
+  const longDistanceUnit =
+    longDistance === null
+      ? undefined
+      : longDistance === undefined
+        ? current.longDistance
+        : parseLongDistanceUnit(longDistance, current.longDistance);
   return {
-    distance: parseUnit(distance, current.distance, 'units.distance'),
-    weight: parseUnit(weight, current.weight, 'units.weight')
+    distance: distance === undefined ? current.distance : parseUnit(distance, current.distance, 'units.distance'),
+    ...(longDistanceUnit && { longDistance: longDistanceUnit }),
+    weight: weight === undefined ? current.weight : parseUnit(weight, current.weight, 'units.weight')
   };
 };

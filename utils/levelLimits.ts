@@ -7,6 +7,7 @@ const Race = require('../models/raceModel');
 const Role = require('../models/roleModel');
 const Subrole = require('../models/subroleModel');
 const Trait = require('../models/traitModel');
+const Power = require('../models/powerModel');
 const AppError = require('./appError');
 import { findPowerGrantUsers } from './powerGrantRefs';
 
@@ -185,6 +186,24 @@ const POWER_GRANT_LEVELS: LevelUsage = {
     findPowerGrantUsers({ 'powers.minLevel': { $gt: maxLevel } }, { system: systemId })
 };
 
+// Tier 0 damage and healing that grows at character levels (Fire Bolt: 2d10 at 5)
+const POWER_EFFECT_LEVELS: LevelUsage = {
+  label: 'Power effects',
+  findAbove: async (systemId, maxLevel) => {
+    const powers: Array<{ name: string; effects: Array<{ atLevels: Array<{ level: number }> }> }> = await Power.find(
+      { system: systemId, 'effects.atLevels.level': { $gt: maxLevel } },
+      'name effects.atLevels.level',
+      { skipPopulation: true }
+    )
+      .sort({ name: 1 })
+      .lean();
+    return powers.map((power) => {
+      const level = Math.max(...power.effects.flatMap((effect) => effect.atLevels.map((step) => step.level)));
+      return `${power.name} (level ${level})`;
+    });
+  }
+};
+
 const ROLE_CASTING = castingStartLevels(Role, 'Role casting', false);
 const SUBROLE_CASTING = castingStartLevels(Subrole, 'Subrole casting', true);
 
@@ -273,6 +292,7 @@ const LEVEL_USAGES: LevelUsage[] = [
   ROLE_CASTING,
   SUBROLE_CASTING,
   POWER_GRANT_LEVELS,
+  POWER_EFFECT_LEVELS,
   ROLE_FEATURES,
   SUBROLE_FEATURES,
   FEATURE_CHOICE_OPTIONS,

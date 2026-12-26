@@ -1,4 +1,4 @@
-import { SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
+import { AreaMeasurement, SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
 
 interface SystemListDefault {
   name: string;
@@ -9,6 +9,8 @@ interface SystemListDefault {
   link?: string;
   // Only in time-units: an action type, a reaction or a length of time
   timeKind?: TimeUnitKind;
+  // Only in area-shapes: what a power's area of the shape measures, in order
+  measurements?: AreaMeasurement[];
 }
 
 export interface SystemListLink {
@@ -52,6 +54,14 @@ export const SYSTEM_LIST_KINDS_WITH_DEFAULT: readonly SystemListKind[] = ['movem
  */
 export const SYSTEM_LIST_KINDS_WITH_TIME_KIND: readonly SystemListKind[] = ['time-units'];
 export const TIME_UNIT_KINDS: readonly TimeUnitKind[] = ['action', 'reaction', 'length'];
+
+/**
+ * Kinds whose items list the measurements an area of them has (measurements,
+ * required there): a Sphere has a radius, a Cylinder a radius and a height
+ */
+export const SYSTEM_LIST_KINDS_WITH_MEASUREMENTS: readonly SystemListKind[] = ['area-shapes'];
+export const AREA_MEASUREMENTS: readonly AreaMeasurement[] = ['radius', 'diameter', 'length', 'width', 'height', 'size', 'distance'];
+export const AREA_MEASUREMENTS_MAX = 3;
 
 /**
  * 5e defaults every new system is seeded with. Keyed by every SystemListKind,
@@ -450,14 +460,30 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     { name: 'Hour', timeKind: 'length' },
     { name: 'Day', timeKind: 'length' }
   ],
-  // The shapes of a power's area of effect (2024)
+  // The shapes of a power's area of effect (2024), with what each measures
   'area-shapes': [
-    { name: 'Cone', description: "<p>Extends from a point in a direction; its width at any point equals that point's distance from the origin.</p>" },
-    { name: 'Cube', description: '<p>Its origin lies on one face; its size is the length of each side.</p>' },
-    { name: 'Cylinder', description: '<p>Its origin is the center of a circle at the top or bottom; its size is the radius and height.</p>' },
-    { name: 'Emanation', description: '<p>Extends from a creature or object in every direction and moves with it.</p>' },
-    { name: 'Line', description: '<p>Extends from its origin in a straight path; its size is its length, with a stated width.</p>' },
-    { name: 'Sphere', description: '<p>Extends outward from its origin point; its size is the radius.</p>' }
+    {
+      name: 'Cone',
+      description: "<p>Extends from a point in a direction; its width at any point equals that point's distance from the origin.</p>",
+      measurements: ['length']
+    },
+    { name: 'Cube', description: '<p>Its origin lies on one face; its size is the length of each side.</p>', measurements: ['size'] },
+    {
+      name: 'Cylinder',
+      description: '<p>Its origin is the center of a circle at the top or bottom; it has a radius and a height.</p>',
+      measurements: ['radius', 'height']
+    },
+    {
+      name: 'Emanation',
+      description: '<p>Extends from a creature or object in every direction and moves with it.</p>',
+      measurements: ['distance']
+    },
+    {
+      name: 'Line',
+      description: '<p>Extends from its origin in a straight path; it has a length and a width.</p>',
+      measurements: ['length', 'width']
+    },
+    { name: 'Sphere', description: '<p>Extends outward from its origin point; it has a radius.</p>', measurements: ['radius'] }
   ]
 };
 

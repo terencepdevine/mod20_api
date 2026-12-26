@@ -115,7 +115,7 @@ const SPECS: EntitySpec[] = [
       tier: 1,
       category: sc.categories[0].id,
       castingTime: { amount: 1, unit: action },
-      range: { type: 'distance', distance: 120 },
+      range: { type: 'distance', distance: 120, unit: 'distance' },
       duration: { type: 'instantaneous' }
     }),
     itemKey: (entity) => entity.slug as string,
