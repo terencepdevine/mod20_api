@@ -55,27 +55,24 @@ const userSchema = new Schema<UserType>({
   }
 });
 
-userSchema.pre('save', async function(this: any, next: () => void) {
-  if (!this.isModified('password')) return next();
+userSchema.pre('save', async function (this: any) {
+  if (!this.isModified('password')) return;
 
   this.password = await bcrypt.hash(this.password, 12);
   this.passwordConfirm = undefined;
-  next();
 });
 
-userSchema.pre('save', function(this: any, next: () => void) {
-  if (!this.isModified('password') || this.isNew) return next();
+userSchema.pre('save', function (this: any) {
+  if (!this.isModified('password') || this.isNew) return;
 
   this.passwordChangedAt = new Date(Date.now() - 1000);
-  next();
 });
 
 // The users list: active users by name
 userSchema.index({ active: 1, name: 1 });
 
-userSchema.pre(/^find/, function(this: any, next: () => void) {
+userSchema.pre(/^find/, function (this: any) {
   this.find({ active: { $ne: false } });
-  next();
 });
 
 userSchema.methods.correctPassword = async function(

@@ -141,8 +141,8 @@ featSchema.pre('validate', setSlug);
 featSchema.pre('findOneAndUpdate', setSlug);
 
 // Populated shape must match FeatType in @mod20/types
-featSchema.pre(/^find/, function (this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+featSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({
     path: 'category proficiencies.options proficiencies.group prerequisites.proficiencies',
@@ -158,7 +158,6 @@ featSchema.pre(/^find/, function (this: any, next: () => void) {
   if (this.options.populateFeatures) {
     this.populate({ path: 'features', options: { sort: { order: 1 } } });
   }
-  next();
 });
 
 const Feat: Model<FeatDocument> = mongoose.model<FeatDocument>('Feat', featSchema);

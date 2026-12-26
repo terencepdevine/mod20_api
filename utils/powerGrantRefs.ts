@@ -39,11 +39,11 @@ export const findPowerGrantUsers = async (
 ): Promise<string[]> => {
   const found: string[] = [];
   for (const { modelName, prefix, usedBy } of POWER_GRANT_PLACES) {
-    const docs: Array<{ name: string }> = await mongoose
+    const docs = await mongoose
       .model(modelName)
       .find({ ...scope, [prefix]: { $elemMatch: match } }, 'name')
       .setOptions({ skipPopulation: true })
-      .lean();
+      .lean<Array<{ name: string }>>();
     if (docs.length) found.push(`${usedBy}: ${docs.map((doc) => doc.name).join(', ')}`);
   }
   return found;

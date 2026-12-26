@@ -21,6 +21,7 @@ const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendList, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 import { isHexId } from '../utils/objectId';
+import { routeParam } from '../utils/routeParams';
 
 // Routes: /api/v1/systems/:systemSlug/roles/:sectionSlug/features[/:featureId],
 // /api/v1/systems/:systemSlug/roles/:sectionSlug/subroles/:subroleSlug/features[/:featureId]
@@ -253,7 +254,7 @@ exports.getFeatures = catchAsync(async (req: Request, res: Response) => {
 exports.getFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { owner } = await findOwner(req);
 
-  const feature = await Feature.findOne(ownerFilter(owner, req.params.featureId));
+  const feature = await Feature.findOne(ownerFilter(owner, routeParam(req, 'featureId')));
   if (!feature) return next(notFound(owner));
 
   sendItem(res, feature);
@@ -296,14 +297,14 @@ exports.updateFeature = catchAsync(async (req: Request, res: Response, next: Nex
   // the feature it improves, and choice options at or above their feature
   const { level, improves, choices } = changes.$set;
   if (level !== undefined || improves !== undefined || choices !== undefined) {
-    if (!(await Feature.exists(ownerFilter(owner, req.params.featureId)))) return next(notFound(owner));
-    await assertFeatureLevels(owner, [levelChange(req.params.featureId, changes)]);
+    if (!(await Feature.exists(ownerFilter(owner, routeParam(req, 'featureId'))))) return next(notFound(owner));
+    await assertFeatureLevels(owner, [levelChange(routeParam(req, 'featureId'), changes)]);
   }
 
   const feature = await Feature.findOneAndUpdate(
-    ownerFilter(owner, req.params.featureId),
+    ownerFilter(owner, routeParam(req, 'featureId')),
     Object.keys(changes.$unset).length ? changes : { $set: changes.$set },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!feature) return next(notFound(owner));
 
@@ -313,7 +314,7 @@ exports.updateFeature = catchAsync(async (req: Request, res: Response, next: Nex
 exports.deleteFeature = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const { owner } = await findOwner(req);
 
-  const feature = await Feature.findOneAndDelete(ownerFilter(owner, req.params.featureId), {
+  const feature = await Feature.findOneAndDelete(ownerFilter(owner, routeParam(req, 'featureId')), {
     skipPopulation: true
   });
   if (!feature) return next(notFound(owner));

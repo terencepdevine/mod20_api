@@ -136,8 +136,8 @@ backgroundSchema.pre('validate', setSlug);
 backgroundSchema.pre('findOneAndUpdate', setSlug);
 
 // Populated shape must match BackgroundType in @mod20/types
-backgroundSchema.pre(/^find/, function (this: any, next: () => void) {
-  if (this.options.skipPopulation) return next();
+backgroundSchema.pre(/^find/, function (this: any) {
+  if (this.options.skipPopulation) return;
 
   this.populate({ path: 'abilityScoreIncrease.abilities', select: 'name abbr description' })
     .populate({ path: 'proficiencies.options proficiencies.group', select: 'name description' })
@@ -152,7 +152,6 @@ backgroundSchema.pre(/^find/, function (this: any, next: () => void) {
   if (this.options.populateFeatures) {
     this.populate({ path: 'features', options: { sort: { order: 1 } } });
   }
-  next();
 });
 
 const Background: Model<BackgroundDocument> = mongoose.model<BackgroundDocument>('Background', backgroundSchema);

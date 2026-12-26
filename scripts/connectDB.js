@@ -8,7 +8,7 @@ const dotenv = require('dotenv');
  * read at all (the tests point scripts at their in-memory database this way).
  */
 async function connectDB() {
-  if (!process.env.DATABASE) dotenv.config({ path: './config.env' });
+  if (!process.env.DATABASE) dotenv.config({ path: './config.env', quiet: true });
 
   const { DATABASE, DATABASE_PASSWORD } = process.env;
   if (!DATABASE) throw new Error('DATABASE is not set in config.env');

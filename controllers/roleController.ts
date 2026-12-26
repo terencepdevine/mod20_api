@@ -192,7 +192,7 @@ exports.updateRole = catchAsync(
       startingEquipment === null
         ? { $set: fields, $unset: { startingEquipment: '' } }
         : { $set: { ...fields, ...(startingEquipment && { startingEquipment }) } };
-    const role = await Role.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+    const role = await Role.findOneAndUpdate(filter, update, { returnDocument: 'after', runValidators: true });
     if (!role) return next(new AppError('No Role found with that slug', 404));
 
     // Power lists only hold roles (and subroles) that cast with the power's system

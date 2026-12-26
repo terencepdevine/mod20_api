@@ -316,7 +316,7 @@ const replaceList = async (
     await SystemListItem.updateMany(
       { _id: { $in: renamedIds } },
       [{ $set: { slug: { $toString: '$_id' } } }],
-      { session, timestamps: false }
+      { session, timestamps: false, updatePipeline: true }
     );
   }
 

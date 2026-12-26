@@ -10,6 +10,7 @@ const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, firstImageId, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
+import { routeParam } from '../utils/routeParams';
 
 // Background routes are nested under /api/v1/systems/:systemSlug/backgrounds
 
@@ -77,7 +78,7 @@ exports.getAllBackgrounds = catchAsync(async (req: Request, res: Response) => {
 
 exports.getBackground = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const background = await Background.findOne(
-    backgroundFilter(await findSystemId(req), req.params.backgroundSlug),
+    backgroundFilter(await findSystemId(req), routeParam(req, 'backgroundSlug')),
     null,
     { populateFeatures: true }
   );
@@ -101,7 +102,7 @@ exports.createBackground = catchAsync(async (req: Request, res: Response) => {
 
 exports.updateBackground = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const systemId = await findSystemId(req);
-  const filter = backgroundFilter(systemId, req.params.backgroundSlug);
+  const filter = backgroundFilter(systemId, routeParam(req, 'backgroundSlug'));
   const stored: {
     _id: Types.ObjectId;
     startingEquipment?: { options: Array<{ _id: Types.ObjectId }> };
@@ -114,7 +115,7 @@ exports.updateBackground = catchAsync(async (req: Request, res: Response, next: 
   await assertNameFree(systemId, changes.$set.name, stored._id);
 
   const background = await Background.findOneAndUpdate(filter, toUpdate(changes), {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
     populateFeatures: true
   });
@@ -126,7 +127,7 @@ exports.updateBackground = catchAsync(async (req: Request, res: Response, next: 
 // Deletes the background and its features
 exports.deleteBackground = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const background = await Background.findOne(
-    backgroundFilter(await findSystemId(req), req.params.backgroundSlug),
+    backgroundFilter(await findSystemId(req), routeParam(req, 'backgroundSlug')),
     '_id',
     { skipPopulation: true }
   );

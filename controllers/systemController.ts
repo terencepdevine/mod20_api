@@ -256,7 +256,7 @@ exports.updateSystem = catchAsync(async (req: Request, res: Response, next: Next
       system = await System.findOneAndUpdate(
         { _id: existingSystem._id },
         systemUpdates,
-        { new: true, runValidators: true, session }
+        { returnDocument: 'after', runValidators: true, session }
       );
       if (maxLevelChanged) {
         await fitRoleColumns(existingSystem._id, gameplaySettings.maxLevel, session);

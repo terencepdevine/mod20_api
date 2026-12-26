@@ -8,6 +8,7 @@ const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const sendEmail = require('../utils/email');
 import { sendItem, toApiJson } from '../utils/respond';
+import { routeParam } from '../utils/routeParams';
 
 // The signed-in user, set by protect
 interface AuthRequest extends Request {
@@ -144,7 +145,7 @@ exports.forgotPassword = catchAsync(async (req: Request, res: Response, next: Ne
 
 exports.resetPassword = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   // 1) Get user based on the token
-  const hashedToken = crypto.createHash('sha256').update(req.params.token).digest('hex');
+  const hashedToken = crypto.createHash('sha256').update(routeParam(req, 'token')).digest('hex');
 
   const user = await User.findOne({
     passwordResetToken: hashedToken,

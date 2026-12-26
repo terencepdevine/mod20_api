@@ -327,6 +327,18 @@ it('convertArmor moves armor onto the system\'s Dexterity, Strength and Stealth,
   expect(again).toMatch(/0 armor item\(s\) to convert; 1 left alone/);
 });
 
+it('addTimestamps gives roles without them the current time', async () => {
+  const roles = mongoose.connection.collection('roles');
+  await roles.insertOne({ name: 'Old Untimed', slug: 'old-untimed', system: new mongoose.Types.ObjectId() });
+  expect(runScript('addTimestamps.js')).toMatch(/Role Old Untimed: no timestamps/);
+  expect((await roles.findOne({ name: 'Old Untimed' }))?.createdAt).toBeUndefined();
+  runScript('addTimestamps.js', true);
+  const role = await roles.findOne({ name: 'Old Untimed' });
+  expect(role?.createdAt).toBeInstanceOf(Date);
+  expect(role?.updatedAt).toBeInstanceOf(Date);
+  expect(runScript('addTimestamps.js')).toMatch(/0 role\(s\) to give timestamps/);
+});
+
 it('removeSystemCharacters unsets character and drops the old collection', async () => {
   const systems = mongoose.connection.collection('systems');
   const characterId = new mongoose.Types.ObjectId();
@@ -337,7 +349,7 @@ it('removeSystemCharacters unsets character and drops the old collection', async
   expect(await systems.countDocuments({ character: { $exists: true } })).toBe(1);
   runScript('removeSystemCharacters.js', true);
   expect(await systems.countDocuments({ character: { $exists: true } })).toBe(0);
-  expect(await mongoose.connection.db.listCollections({ name: 'systemcharacters' }).toArray()).toEqual([]);
+  expect(await mongoose.connection.db!.listCollections({ name: 'systemcharacters' }).toArray()).toEqual([]);
   expect(runScript('removeSystemCharacters.js')).toMatch(/systemcharacters: no collection/);
 });
 

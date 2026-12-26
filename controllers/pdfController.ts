@@ -126,7 +126,7 @@ exports.updatePdf = catchAsync(
     const pdf = await Pdf.findByIdAndUpdate(
       pdfId,
       { alt },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!pdf) {

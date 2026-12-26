@@ -99,7 +99,7 @@ exports.updateRace = catchAsync(
     const race = await Race.findOneAndUpdate(
       { _id: current._id },
       { ...data, updatedAt: new Date() },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     // Subraces can only hide traits the parent still has

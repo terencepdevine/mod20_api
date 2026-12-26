@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 
 const Image = require('../models/imageModel');
 const System = require('../models/systemModel');
@@ -43,7 +43,7 @@ const NOT_AN_IMAGE = 'Not an accepted image: upload a JPEG, PNG, WebP, GIF or AV
  * EXIF rotation
  */
 const inspectImage = async (buffer: Buffer) => {
-  let metadata: sharp.Metadata;
+  let metadata: Metadata;
   try {
     metadata = await sharp(buffer).metadata();
   } catch {
@@ -218,7 +218,7 @@ exports.updateImage = catchAsync(
     }
 
     const image = await Image.findByIdAndUpdate(req.params.id, updateData, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true
     });
 

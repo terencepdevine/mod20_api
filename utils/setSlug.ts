@@ -10,7 +10,7 @@ type UpdateWithName = {
 /**
  * Mongoose pre('save') / pre('findOneAndUpdate') hook that derives `slug` from `name`.
  */
-function setSlug(this: any, next: () => void) {
+function setSlug(this: any) {
   // Handle save operations (new documents)
   if (this instanceof mongoose.Document && (this as any).name) {
     (this as any).slug = toSlug((this as any).name);
@@ -27,7 +27,6 @@ function setSlug(this: any, next: () => void) {
       }
     }
   }
-  next();
 }
 
 module.exports = setSlug;
