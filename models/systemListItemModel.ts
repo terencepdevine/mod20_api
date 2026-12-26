@@ -1,6 +1,6 @@
 import mongoose, { Schema, Model, Types } from 'mongoose';
 import { AreaMeasurement, SystemListKind, TimeUnitKind } from '@mod20/types';
-import { AREA_MEASUREMENTS, SYSTEM_LIST_KINDS, TIME_UNIT_KINDS } from '../utils/systemListKinds';
+import { AREA_MEASUREMENTS, CARRY_MULTIPLIER_MAX, SIZE_SPACE_MAX, SYSTEM_LIST_KINDS, TIME_UNIT_KINDS } from '../utils/systemListKinds';
 
 const setSlug = require('../utils/setSlug');
 
@@ -15,6 +15,8 @@ export interface SystemListItemDocument {
   isDefault?: boolean;
   timeKind?: TimeUnitKind;
   measurements?: AreaMeasurement[];
+  space?: number;
+  carryMultiplier?: number;
   group?: Types.ObjectId;
   weaponCategory?: Types.ObjectId;
   armorCategory?: Types.ObjectId;
@@ -89,6 +91,19 @@ const systemListItemSchema = new Schema<SystemListItemDocument>(
     measurements: {
       type: [{ type: String, enum: AREA_MEASUREMENTS }],
       default: undefined
+    },
+    // sizes only, optional: the square a creature of the size occupies, in
+    // the system's distance unit, and its carrying capacity multiplier
+    // (checked by the list controller)
+    space: {
+      type: Number,
+      validate: { validator: (value: number) => value > 0, message: 'A space must be above 0' },
+      max: SIZE_SPACE_MAX
+    },
+    carryMultiplier: {
+      type: Number,
+      validate: { validator: (value: number) => value > 0, message: 'A carrying capacity multiplier must be above 0' },
+      max: CARRY_MULTIPLIER_MAX
     }
   },
   {

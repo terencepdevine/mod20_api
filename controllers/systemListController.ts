@@ -9,7 +9,10 @@ import {
   SYSTEM_LIST_KINDS,
   SYSTEM_LIST_KINDS_WITH_DEFAULT,
   SYSTEM_LIST_KINDS_WITH_MEASUREMENTS,
+  SYSTEM_LIST_KINDS_WITH_SPACE,
   SYSTEM_LIST_KINDS_WITH_TIME_KIND,
+  CARRY_MULTIPLIER_MAX,
+  SIZE_SPACE_MAX,
   SYSTEM_LIST_LINK_FIELDS,
   SYSTEM_LIST_LINKS,
   TIME_UNIT_KINDS
@@ -36,8 +39,22 @@ interface ParsedItem {
   link?: string; // The linked item's id, stored in the kind's SYSTEM_LIST_LINKS field
   timeKind?: TimeUnitKind; // time-units only
   measurements?: AreaMeasurement[]; // area-shapes only
+  space?: number; // sizes only
+  carryMultiplier?: number; // sizes only
   order: number;
 }
+
+/**
+ * An optional number above 0 and at most max (a size's space or carrying
+ * capacity multiplier); decimals are allowed
+ */
+const parsePositive = (value: unknown, max: number, label: string, field: string): number | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > max) {
+    throw new AppError(`${label} must be a number above 0 and at most ${max}`, 400, field);
+  }
+  return value;
+};
 
 const getKind = (req: Request): SystemListKind => {
   const { kind } = req.params;
@@ -78,7 +95,8 @@ exports.getSystemLists = catchAsync(async (req: Request, res: Response) => {
  * tool's group (checked against the system by checkLinks); other link fields
  * are refused. Time units say what they measure (timeKind: action,
  * reaction or length), and area shapes the measurements an area of them has
- * (1 to 3 distinct, in order); other kinds have neither.
+ * (1 to 3 distinct, in order); other kinds have neither. Sizes can give a
+ * space and a carrying capacity multiplier, both optional and above 0.
  */
 const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const items = (body as { items?: unknown })?.items;
@@ -92,6 +110,7 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
   const linkField = SYSTEM_LIST_LINKS[kind]?.field;
   const hasTimeKind = SYSTEM_LIST_KINDS_WITH_TIME_KIND.includes(kind);
   const hasMeasurements = SYSTEM_LIST_KINDS_WITH_MEASUREMENTS.includes(kind);
+  const hasSpace = SYSTEM_LIST_KINDS_WITH_SPACE.includes(kind);
   let defaultName: string | null = null;
 
   return items.map((raw: unknown, order: number) => {
@@ -165,6 +184,18 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       throw new AppError(`The ${kind} list has no measurements`, 400);
     }
 
+    const { space, carryMultiplier } = input;
+    if (!hasSpace && (space !== undefined || carryMultiplier !== undefined)) {
+      throw new AppError(`The ${kind} list has no ${space !== undefined ? 'space' : 'carryMultiplier'}`, 400);
+    }
+    const parsedSpace = parsePositive(space, SIZE_SPACE_MAX, `"${trimmedName}": space`, `items.${order}.space`);
+    const parsedCarry = parsePositive(
+      carryMultiplier,
+      CARRY_MULTIPLIER_MAX,
+      `"${trimmedName}": carryMultiplier`,
+      `items.${order}.carryMultiplier`
+    );
+
     // Rich text; an empty editor ("<p></p>") means none
     const cleanDescription = parseRichText(description, `${position} description`);
 
@@ -177,6 +208,8 @@ const parseItems = (kind: SystemListKind, body: unknown): ParsedItem[] => {
       link: link || undefined,
       ...(hasTimeKind && { timeKind: timeKind as TimeUnitKind }),
       ...(hasMeasurements && { measurements: measurements as AreaMeasurement[] }),
+      ...(parsedSpace !== undefined && { space: parsedSpace }),
+      ...(parsedCarry !== undefined && { carryMultiplier: parsedCarry }),
       order
     };
   });
@@ -291,8 +324,10 @@ const replaceList = async (
   // isDefault only as true, and the kind's link
   const linkField: SystemListLinkField | undefined = SYSTEM_LIST_LINKS[kind]?.field;
   for (const item of items) {
-    const { id, description, isDefault, link, timeKind, measurements, ...fields } = item;
+    const { id, description, isDefault, link, timeKind, measurements, space, carryMultiplier, ...fields } = item;
     const optional = {
+      ...(space !== undefined && { space }),
+      ...(carryMultiplier !== undefined && { carryMultiplier }),
       ...(description && { description }),
       ...(isDefault && { isDefault }),
       ...(linkField && link && { [linkField]: link }),
@@ -304,7 +339,9 @@ const replaceList = async (
       ...(!isDefault && { isDefault: '' }),
       ...(linkField && !link && { [linkField]: '' }),
       ...(!timeKind && { timeKind: '' }),
-      ...(!measurements && { measurements: '' })
+      ...(!measurements && { measurements: '' }),
+      ...(space === undefined && { space: '' }),
+      ...(carryMultiplier === undefined && { carryMultiplier: '' })
     };
     if (id) {
       await SystemListItem.updateOne(

@@ -1,4 +1,4 @@
-import { AreaMeasurement, SystemListKind, SystemListLinkField, TimeUnitKind } from '@mod20/types';
+import { AreaMeasurement, SystemListKind, SystemListLinkField, SystemUnit, TimeUnitKind } from '@mod20/types';
 
 interface SystemListDefault {
   name: string;
@@ -11,7 +11,23 @@ interface SystemListDefault {
   timeKind?: TimeUnitKind;
   // Only in area-shapes: what a power's area of the shape measures, in order
   measurements?: AreaMeasurement[];
+  // Only in sizes: the square a creature occupies, in the system's distance
+  // unit, and its carrying capacity multiplier
+  space?: number;
+  carryMultiplier?: number;
 }
+
+/**
+ * A distance in seeded text, written in the system's distance unit when the
+ * system's lists are seeded (renderSeedText): distance(5) is "5 feet" in a
+ * system that measures in feet.
+ */
+const distance = (amount: number) => `{distance:${amount}}`;
+const DISTANCE_TOKEN = /\{distance:(\d+(?:\.\d+)?)\}/g;
+
+/** Seeded text with its distances in the given unit ("within 5 feet") */
+export const renderSeedText = (text: string, unit: Pick<SystemUnit, 'name' | 'plural'>): string =>
+  text.replace(DISTANCE_TOKEN, (_token, amount: string) => `${amount} ${Number(amount) === 1 ? unit.name : unit.plural}`);
 
 export interface SystemListLink {
   field: SystemListLinkField; // Where the item stores the linked id
@@ -44,9 +60,19 @@ const SHIELD = 'Shield';
 
 /**
  * Kinds whose list can mark one item as the default. Movement types: the
- * default is shown simply as "Speed" (Walk in 5e).
+ * default is shown simply as "Speed" (Walk in 5e). Creature types: the type
+ * a new race gets when it names none (Humanoid in 5e).
  */
-export const SYSTEM_LIST_KINDS_WITH_DEFAULT: readonly SystemListKind[] = ['movement-types'];
+export const SYSTEM_LIST_KINDS_WITH_DEFAULT: readonly SystemListKind[] = ['movement-types', 'creature-types'];
+
+/**
+ * Kinds whose items can give a space (in the system's distance unit,
+ * decimals allowed: Tiny is 2.5) and a carrying capacity multiplier. Both
+ * optional, above 0.
+ */
+export const SYSTEM_LIST_KINDS_WITH_SPACE: readonly SystemListKind[] = ['sizes'];
+export const SIZE_SPACE_MAX = 1000;
+export const CARRY_MULTIPLIER_MAX = 100;
 
 /**
  * Kinds whose items say what they measure (timeKind, required there): time
@@ -78,19 +104,20 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     { name: 'Fey' },
     { name: 'Fiend' },
     { name: 'Giant' },
-    { name: 'Humanoid' },
+    { name: 'Humanoid', isDefault: true },
     { name: 'Monstrosity' },
     { name: 'Ooze' },
     { name: 'Plant' },
     { name: 'Undead' }
   ],
+  // The space and carrying capacity multiplier of each size (2024)
   sizes: [
-    { name: 'Tiny', description: '<p>Occupies a 2½ by 2½ foot space.</p>' },
-    { name: 'Small', description: '<p>Occupies a 5 by 5 foot space.</p>' },
-    { name: 'Medium', description: '<p>Occupies a 5 by 5 foot space.</p>' },
-    { name: 'Large', description: '<p>Occupies a 10 by 10 foot space.</p>' },
-    { name: 'Huge', description: '<p>Occupies a 15 by 15 foot space.</p>' },
-    { name: 'Gargantuan', description: '<p>Occupies a 20 by 20 foot space or larger.</p>' }
+    { name: 'Tiny', description: '<p>Four Tiny creatures fit in one square.</p>', space: 2.5, carryMultiplier: 0.5 },
+    { name: 'Small', description: '<p>Fills one square.</p>', space: 5, carryMultiplier: 1 },
+    { name: 'Medium', description: '<p>Fills one square.</p>', space: 5, carryMultiplier: 1 },
+    { name: 'Large', description: '<p>Fills 2 by 2 squares.</p>', space: 10, carryMultiplier: 2 },
+    { name: 'Huge', description: '<p>Fills 3 by 3 squares.</p>', space: 15, carryMultiplier: 4 },
+    { name: 'Gargantuan', description: '<p>Fills 4 by 4 squares.</p>', space: 20, carryMultiplier: 8 }
   ],
   'movement-types': [
     { name: 'Walk', isDefault: true },
@@ -139,78 +166,76 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
   ],
   // Rules text is shared by everything that grants advantage against or
   // immunity to the condition
+  // immunity to the condition. Follows the 2024 rules glossary (SRD 5.2).
   conditions: [
     {
       name: 'Blinded',
       description:
-        '<p>You can\'t see, and automatically fail any ability check that requires sight. Attack rolls against you have advantage, and your attack rolls have disadvantage.</p>'
+        "<p>You can't see, and you automatically fail any ability check that requires sight. Attack rolls against you have Advantage, and your attack rolls have Disadvantage.</p>"
     },
     {
       name: 'Charmed',
       description:
-        '<p>You can\'t attack the one who charmed you or target them with harmful abilities or magic, and they have advantage on ability checks to interact with you socially.</p>'
+        "<p>You can't attack the charmer or target them with damaging abilities or magical effects, and the charmer has Advantage on any ability check to interact with you socially.</p>"
     },
     {
       name: 'Deafened',
-      description: '<p>You can\'t hear, and automatically fail any ability check that requires hearing.</p>'
+      description: "<p>You can't hear, and you automatically fail any ability check that requires hearing.</p>"
     },
     {
       name: 'Exhaustion',
-      description:
-        '<p>Exhaustion builds up in levels, each one making your d20 tests and speed worse. A long rest removes one level; reaching the highest level is fatal.</p>'
+      description: `<p>Exhaustion has levels 1 to 6, and each time you gain it, it rises by 1. Each level gives -2 on your D20 Tests and -${distance(5)} of Speed. Finishing a Long Rest removes one level, and you die at level 6.</p>`
     },
     {
       name: 'Frightened',
       description:
-        '<p>While the source of your fear is in sight, you have disadvantage on ability checks and attack rolls, and you can\'t willingly move closer to it.</p>'
+        "<p>While the source of your fear is within line of sight, you have Disadvantage on ability checks and attack rolls. You can't willingly move closer to it.</p>"
     },
     {
       name: 'Grappled',
       description:
-        '<p>Your speed is 0 and can\'t increase. The condition ends if the grappler is incapacitated or you are moved out of their reach.</p>'
+        "<p>Your Speed is 0 and can't increase, and you have Disadvantage on attack rolls against anyone but the grappler. The grappler can drag or carry you when it moves. The condition ends if the grappler is Incapacitated or you leave the grapple's range.</p>"
     },
     {
       name: 'Incapacitated',
-      description: '<p>You can\'t take actions or reactions, and you can\'t concentrate.</p>'
+      description:
+        "<p>You can't take any action, Bonus Action or Reaction, your Concentration ends, and you can't speak. You have Disadvantage on Initiative rolls.</p>"
     },
     {
       name: 'Invisible',
       description:
-        '<p>You can\'t be seen without magic or a special sense. Attack rolls against you have disadvantage, and your attack rolls have advantage.</p>'
+        "<p>You have Advantage on Initiative rolls, and effects that need to see you don't affect you unless their creator can see you. Attack rolls against you have Disadvantage, and your attack rolls have Advantage, except against a creature that can see you. What you wear or carry is hidden too.</p>"
     },
     {
       name: 'Paralyzed',
-      description:
-        '<p>You are incapacitated and can\'t move or speak. You automatically fail Strength and Dexterity saving throws, attacks against you have advantage, and any hit from within 5 feet is a critical hit.</p>'
+      description: `<p>You have the Incapacitated condition, and your Speed is 0 and can't increase. You automatically fail Strength and Dexterity saving throws, attack rolls against you have Advantage, and any hit from within ${distance(5)} is a Critical Hit.</p>`
     },
     {
       name: 'Petrified',
       description:
-        '<p>You are turned to an inanimate substance such as stone, and are incapacitated and unaware of your surroundings. You have resistance to all damage and are immune to poison and disease.</p>'
+        "<p>You and the nonmagical objects you wear and carry turn into an inanimate substance such as stone. You have the Incapacitated condition, and your Speed is 0 and can't increase. Attack rolls against you have Advantage, and you automatically fail Strength and Dexterity saving throws. You have Resistance to all damage and Immunity to the Poisoned condition.</p>"
     },
     {
       name: 'Poisoned',
-      description: '<p>You have disadvantage on attack rolls and ability checks.</p>'
+      description: '<p>You have Disadvantage on attack rolls and ability checks.</p>'
     },
     {
       name: 'Prone',
-      description:
-        '<p>You can only crawl until you stand up, and your attack rolls have disadvantage. Attacks against you have advantage from within 5 feet and disadvantage from farther away.</p>'
+      description: `<p>You can only crawl, or spend half your Speed to stand up and end the condition. Your attack rolls have Disadvantage. Attack rolls against you have Advantage from within ${distance(5)}, and Disadvantage from farther away.</p>`
     },
     {
       name: 'Restrained',
       description:
-        '<p>Your speed is 0. Attack rolls against you have advantage, your attack rolls have disadvantage, and you have disadvantage on Dexterity saving throws.</p>'
+        "<p>Your Speed is 0 and can't increase. Attack rolls against you have Advantage, your attack rolls have Disadvantage, and you have Disadvantage on Dexterity saving throws.</p>"
     },
     {
       name: 'Stunned',
       description:
-        '<p>You are incapacitated and can barely speak. You automatically fail Strength and Dexterity saving throws, and attack rolls against you have advantage.</p>'
+        '<p>You have the Incapacitated condition. You automatically fail Strength and Dexterity saving throws, and attack rolls against you have Advantage.</p>'
     },
     {
       name: 'Unconscious',
-      description:
-        '<p>You are incapacitated, can\'t move or speak, are unaware of your surroundings, drop what you hold and fall prone. Attacks against you have advantage, and any hit from within 5 feet is a critical hit.</p>'
+      description: `<p>You have the Incapacitated and Prone conditions, and you drop whatever you're holding; you stay Prone when the condition ends. Your Speed is 0, you're unaware of your surroundings, and you automatically fail Strength and Dexterity saving throws. Attack rolls against you have Advantage, and any hit from within ${distance(5)} is a Critical Hit.</p>`
     }
   ],
   // Every weapon is in one category. Seeded before weapon-proficiencies,
@@ -252,7 +277,7 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     {
       name: 'Reach',
       description:
-        '<p>The weapon adds 5 feet to your reach when you attack with it, including for opportunity attacks.</p>'
+        `<p>The weapon adds ${distance(5)} to your reach when you attack with it, including for opportunity attacks.</p>`
     },
     {
       name: 'Thrown',
@@ -274,7 +299,7 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     {
       name: 'Cleave',
       description:
-        '<p>If you hit a creature with a melee attack roll using the weapon, you can make a melee attack roll with it against a second creature within 5 feet of the first and within your reach. On a hit, the second creature takes the weapon\'s damage, without your ability modifier unless it\'s negative. You can do this only once per turn.</p>'
+        `<p>If you hit a creature with a melee attack roll using the weapon, you can make a melee attack roll with it against a second creature within ${distance(5)} of the first and within your reach. On a hit, the second creature takes the weapon's damage, without your ability modifier unless it's negative. You can do this only once per turn.</p>`
     },
     {
       name: 'Graze',
@@ -289,7 +314,7 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     {
       name: 'Push',
       description:
-        '<p>If you hit a creature with the weapon, you can push it up to 10 feet straight away from you if it is Large or smaller.</p>'
+        `<p>If you hit a creature with the weapon, you can push it up to ${distance(10)} straight away from you if it is Large or smaller.</p>`
     },
     {
       name: 'Sap',
@@ -299,7 +324,7 @@ export const SYSTEM_LIST_DEFAULTS: Record<SystemListKind, SystemListDefault[]> =
     {
       name: 'Slow',
       description:
-        '<p>If you hit a creature with the weapon and deal damage to it, you can reduce its speed by 10 feet until the start of your next turn. Several hits with Slow weapons don\'t reduce it by more than 10 feet.</p>'
+        `<p>If you hit a creature with the weapon and deal damage to it, you can reduce its speed by ${distance(10)} until the start of your next turn. Several hits with Slow weapons don't reduce it by more than ${distance(10)}.</p>`
     },
     {
       name: 'Topple',
