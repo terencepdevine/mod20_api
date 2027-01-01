@@ -7,6 +7,7 @@ import { startingEquipmentItemPath, startingEquipmentSchema } from './schemas/st
 import { BACKGROUND_NAME_MAX_LENGTH, BACKGROUND_NAME_MIN_LENGTH } from '../utils/backgroundInput';
 import { MAX_FEAT_GRANTS } from '../utils/featGrants';
 import { MAX_GALLERY_IMAGES } from '../utils/mediaInput';
+import { characterSheetSchema } from './schemas/characterSheetSchema';
 const setSlug = require('../utils/setSlug');
 
 // Stored shape. Clients send BackgroundInput (ids) and receive
@@ -93,13 +94,7 @@ const backgroundSchema = new Schema<BackgroundDocument>(
     },
     backgroundImageId: String,
     characterSheets: {
-      type: [
-        {
-          name: { type: String, required: true },
-          fileId: { type: String, required: true },
-          orderby: { type: Number, required: true, default: 0 }
-        }
-      ],
+      type: [characterSheetSchema],
       default: []
     },
     system: {

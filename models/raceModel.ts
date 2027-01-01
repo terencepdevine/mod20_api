@@ -7,6 +7,7 @@ import { powerGrantPopulates, powerGrantSchema } from './schemas/powerGrantSchem
 import { StoredPowerGrant } from '../utils/powerGrants';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { findMovementProblem } from '../utils/raceMovement';
+import { characterSheetSchema } from './schemas/characterSheetSchema';
 
 const setSlug = require('../utils/setSlug');
 
@@ -335,23 +336,7 @@ const raceSchema = new Schema<RaceDocument>(
     },
     backgroundImageId: String,
     characterSheets: {
-      type: [
-        {
-          name: {
-            type: String,
-            required: true
-          },
-          fileId: {
-            type: String,
-            required: true
-          },
-          orderby: {
-            type: Number,
-            required: true,
-            default: 0
-          }
-        }
-      ],
+      type: [characterSheetSchema],
       default: []
     },
     // Senses in display order (checked by the race controller)

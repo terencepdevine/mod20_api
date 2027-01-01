@@ -5,12 +5,12 @@ import { ClientSession, Types } from 'mongoose';
 
 const Image = require('../models/imageModel');
 const Pdf = require('../models/pdfModel');
+const Media = require('../models/mediaModel');
 
-// The public folder: PUBLIC_DIR when set, else public/ in the working
-// directory the server starts in (__dirname would point at dist/ in the
-// compiled build). Resolved once: uploads are written here and app.ts serves
-// it, so the two always agree.
-export const PUBLIC_DIR = path.resolve(process.env.PUBLIC_DIR || 'public');
+import { PUBLIC_DIR } from './publicDir';
+import { removeStoredFiles, StoredFile } from './mediaStorage';
+
+export { PUBLIC_DIR };
 
 // Where media library uploads are stored
 export const IMAGE_MEDIA_DIR = path.join(PUBLIC_DIR, 'img/media');
@@ -78,14 +78,18 @@ export const removeImageFiles = async (filename: string): Promise<void> => {
 export const removePdfFile = (filename: string): Promise<void> =>
   removeFile(path.join(PDF_LIBRARY_DIR, filename));
 
-/** The files of a media library, by kind */
+/**
+ * A system's media files: the old image and PDF libraries' by file name,
+ * and the media library's by storage key
+ */
 export interface MediaFiles {
   images: string[];
   pdfs: string[];
+  media: StoredFile[];
 }
 
 /**
- * Deletes every Image and Pdf record of a system, in the session's
+ * Deletes every Image, Pdf and Media record of a system, in the session's
  * transaction, and returns their files. Remove those (removeMediaFiles) once
  * the transaction is saved: a failed one keeps the records, and so needs
  * their files.
@@ -96,12 +100,21 @@ export const deleteSystemMediaRecords = async (
 ): Promise<MediaFiles> => {
   const images: Array<{ filename: string }> = await Image.find({ system: systemId }, 'filename', { session });
   const pdfs: Array<{ filename: string }> = await Pdf.find({ system: systemId }, 'filename', { session });
+  const media: Array<{ storedFiles(): StoredFile[] }> = await Media.find({ system: systemId }, null, { session });
   await Image.deleteMany({ system: systemId }, { session });
   await Pdf.deleteMany({ system: systemId }, { session });
-  return { images: images.map((image) => image.filename), pdfs: pdfs.map((pdf) => pdf.filename) };
+  await Media.deleteMany({ system: systemId }, { session });
+  return {
+    images: images.map((image) => image.filename),
+    pdfs: pdfs.map((pdf) => pdf.filename),
+    media: media.flatMap((record) => record.storedFiles())
+  };
 };
 
-/** Removes media files from disk (each image with its resized versions) */
-export const removeMediaFiles = async ({ images, pdfs }: MediaFiles): Promise<void> => {
-  await Promise.all([...images.map(removeImageFiles), ...pdfs.map(removePdfFile)]);
+/**
+ * Removes media files: each old image with its resized versions, each old
+ * PDF, and the media library's files from its storage
+ */
+export const removeMediaFiles = async ({ images, pdfs, media }: MediaFiles): Promise<void> => {
+  await Promise.all([...images.map(removeImageFiles), ...pdfs.map(removePdfFile), removeStoredFiles(media)]);
 };

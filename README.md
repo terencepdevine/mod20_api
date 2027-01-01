@@ -41,6 +41,12 @@ The server reads `config.env` in the folder it starts in. It refuses to start wi
 | `NODE_ENV` | `development` logs requests; `production` hides error details and sends secure cookies. |
 | `PORT` | Default 3000. |
 | `PUBLIC_DIR` | Where uploads are stored and served from (default `public/` in the folder the server starts in). |
+| `MEDIA_STORAGE` | Where media library files are kept: `local` (the default) or `r2` (Cloudflare R2). See Media library. |
+| `MEDIA_PUBLIC_URL` | The base address of public media files. Local: `/public/media` on this API when not set. R2: the public bucket's address, required. |
+| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2's S3 API address and an API token's keys. Required with `MEDIA_STORAGE=r2`. |
+| `R2_PUBLIC_BUCKET`, `R2_PRIVATE_BUCKET` | The bucket for public files, served at `MEDIA_PUBLIC_URL`, and the one for private files, never served. Required with `MEDIA_STORAGE=r2`. |
+
+With `MEDIA_STORAGE=r2`, the server also refuses to start until every R2 setting and `MEDIA_PUBLIC_URL` is set, and names the missing ones.
 
 ## Scripts
 
@@ -99,6 +105,9 @@ All routes start with `/api/v1`. Reading a system and its content is open to eve
 | `.../features` under a role, subrole, feat or background | GET, POST | read: anyone, write: admin |
 | `.../features/order` | PATCH | admin |
 | `.../features/:featureId` | GET, PATCH, DELETE | read: anyone, write: admin |
+| `/media` (`?systemId=`) | GET, POST (upload) | admin |
+| `/media/tags` (`?systemId=`) | GET | admin |
+| `/media/:id` | GET, PATCH, DELETE | admin |
 | `/images` | GET, POST (upload) | read: anyone, upload: admin |
 | `/images/:id` | GET, PATCH, DELETE | read: anyone, write: admin |
 | `/pdfs/upload` | POST | admin |
@@ -112,6 +121,33 @@ All routes start with `/api/v1`. Reading a system and its content is open to eve
 Anything else is a 404 in the error shape below. Slugs are unique within their system (subroles within their role), so a record is always found inside its system.
 
 Deleting a system deletes everything in it, its media files included. Deleting a role takes its features and subroles with it, and deleting a subrole, feat or background takes its features. Each delete saves all or nothing, and files go only once it is saved. Records still in use elsewhere (a feat a background grants, an image a page shows, a list item a record picks) can't be deleted: the 400 says where they're used.
+
+## Media library
+
+Each system has a media library of images and PDFs (`/media`, admins only; `MediaType` in `@mod20/types`). It replaces the `/images` and `/pdfs` routes, which keep working until a later change removes them.
+
+**Uploads**: `POST /media` takes one file, as `file`, and its `system`; the client sends one request per file. What a file is comes from its content, never its name or type. Images are JPEG, PNG, WebP, GIF or AVIF up to 10 MB; PDFs are up to 50 MB and must start like a PDF. An image is turned upright, stripped of its metadata and saved as three WebP sizes:
+
+| Size | |
+| --- | --- |
+| `thumbnail` | Fits within 400 x 400, never cropped or enlarged |
+| `large` | Fits within 1600 x 1600, never cropped or enlarged |
+| `hero` | Exactly 1920 x 530, cropped to the center |
+
+Animated GIFs stay animated in `thumbnail` and `large`; `hero` uses the first frame. The untouched original is kept as a private file, because it can hold location data: no response gives its address. PDFs are public. If any step fails, every file already written is removed and no record is saved.
+
+**Records**: a file starts with its name, without the extension, as its `title`, empty `alt` text and no `credit`. `PATCH /media/:id` changes `title`, `alt` (images only), `tags` and `credit` (`{ name, link }`, the link http or https; `null` removes it), and nothing else. A file has up to 20 tags; tags that differ only in capitals are the same tag within a system, and keep the spelling first used. `GET /media/tags?systemId=` lists a system's tags.
+
+**Lists**: `GET /media?systemId=` takes `?type=` (`image` or `pdf`), `?tags=` (comma-separated, any of them), `?search=` (title, file name, alt text, tags and credit name), `?sort=` (`uploadedAt`, the default newest first, or `title`), `?limit=` and `?page=`.
+
+**Use**: an entry's image fields take an image id from the old library or the media library, and character sheets a media library PDF (`mediaId`) or an old library PDF (`fileId`, its file name), always from the entry's own system. Image fields refuse PDFs, and character sheets refuse images. `GET /media/:id` adds `usedIn`: each entry using the file (`type`, `id`, `name`, `slug`, the `field`, and a subrole's `roleSlug`). `DELETE /media/:id` is refused while anything uses the file, and the message names the entries; otherwise the record goes, then its files.
+
+**Storage** (`utils/mediaStorage.ts`): `put`, `remove` and `publicUrl`, by storage key. Records keep keys, never addresses, so files can move without changing them. A key holds the system and media ids (`systems/<system>/media/<media>/large.webp`), and a PDF's ends in a readable file name. A key's file never changes, so files are sent with a year-long cache time and their content type.
+
+- `local`: public files under `PUBLIC_DIR/media`, served at `/public/media`; private files under `private/media` beside `PUBLIC_DIR`, which is never served and which git ignores
+- `r2`: the two buckets, through R2's S3 API (`@aws-sdk/client-s3`)
+
+Tests always use `local` and never make network calls; the R2 version is tested with a fake client.
 
 ## Response Shape
 
@@ -205,7 +241,7 @@ The controllers send responses through `utils/respond.ts` (`sendItem`, `sendList
 Take feats as the pattern (`featModel.ts`, `featInput.ts`, `featController.ts`, `featRoutes.ts`).
 
 1. **Types**: in `mod20_types`, the record (`FeatType`), what a request sends (`FeatInput`) and, if it's listed, its list summary. Use `id` for references, never `_id`.
-2. **Model** (`models/<entity>Model.ts`): a `system` reference, `name` and `slug` with `pre('validate', setSlug)` and `pre('findOneAndUpdate', setSlug)`, a unique `{ system, slug }` index, and a `pre(/^find/)` hook that populates what responses show unless the query passes `skipPopulation`. Add images with `images: [{ imageId, orderby }]` and `backgroundImageId`, and list the image fields in `utils/mediaRefs.ts` so they're checked and protected.
+2. **Model** (`models/<entity>Model.ts`): a `system` reference, `name` and `slug` with `pre('validate', setSlug)` and `pre('findOneAndUpdate', setSlug)`, a unique `{ system, slug }` index, and a `pre(/^find/)` hook that populates what responses show unless the query passes `skipPopulation`. Add images with `images: [{ imageId, orderby }]` and `backgroundImageId`, and list the image fields in `IMAGE_REFERENCES` in `utils/mediaRefs.ts` so they're checked, protected from deletes and shown in `usedIn`.
 3. **Input parser** (`utils/<entity>Input.ts`): turns the request body into what is saved, and throws a 400 `AppError` for anything wrong. Build it from `utils/parse.ts` (`asObject`, `wholeNumber`, `text`, `optionalText`, `idList`, `keepId`, ...) and check references against the system (`utils/systemListRefs.ts`, `utils/mediaRefs.ts`).
 4. **Controller** (`controllers/<entity>Controller.ts`): find the system from the URL (`findSystemId` or `findSystem`), never from the body; check the name is free in it (`assertNameFree`); answer with `sendItem`, `sendListResult` and `sendDeleted`. A delete that removes related records runs them in `inTransaction` (`utils/transaction.ts`), and refuses while something uses the record (`findItemsInUse`).
 5. **Routes** (`routes/<entity>Routes.ts`): `express.Router({ mergeParams: true })`, writes behind `authController.protect` and `authController.restrictTo('admin')`. Mount it in `routes/systemRoutes.ts` (`router.use('/:systemSlug/<entities>', ...)`).

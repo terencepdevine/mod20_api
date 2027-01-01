@@ -32,8 +32,10 @@ export const parseOrderedImages = (raw: unknown): OrderedImage[] => {
 };
 
 /**
- * Validates an entity's downloadable character sheets (PDF library ids with a
- * name and position). Returns them sorted by position, without any other keys.
+ * Validates an entity's downloadable character sheets: each has a name, a
+ * position and one PDF, either a media library PDF (mediaId) or an old PDF
+ * library file (fileId, its file name). Returns them sorted by position,
+ * without any other keys.
  */
 export const parseCharacterSheets = (raw: unknown): DownloadableFileType[] => {
   const sheets = Array.isArray(raw) ? raw : null;
@@ -41,17 +43,22 @@ export const parseCharacterSheets = (raw: unknown): DownloadableFileType[] => {
     (sheet) =>
       sheet &&
       typeof sheet.name === 'string' &&
-      typeof sheet.fileId === 'string' &&
-      typeof sheet.orderby === 'number'
+      typeof sheet.orderby === 'number' &&
+      // Exactly one of the two
+      (typeof sheet.fileId === 'string') !== (typeof sheet.mediaId === 'string')
   );
   if (!sheets || !valid) {
     throw new AppError(
-      'Invalid character sheets structure. Expected array of {name: string, fileId: string, orderby: number}',
+      'Invalid character sheets structure. Expected array of {name: string, mediaId or fileId: string, orderby: number}',
       400
     );
   }
 
   return sheets
-    .map(({ name, fileId, orderby }) => ({ name, fileId, orderby }))
+    .map(({ name, fileId, mediaId, orderby }) => ({
+      name,
+      ...(typeof mediaId === 'string' ? { mediaId } : { fileId }),
+      orderby
+    }))
     .sort((a, b) => a.orderby - b.orderby);
 };
