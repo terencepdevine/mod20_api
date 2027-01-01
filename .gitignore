@@ -33,3 +33,8 @@ public/pdf/**
 !public/img/*/
 !public/pdf/*/
 !public/**/.gitkeep
+
+# Media library files: public ones under public/media, private ones (image
+# originals) in private/, which is never served
+public/media/
+private/

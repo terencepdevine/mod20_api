@@ -1,7 +1,9 @@
 const express = require('express');
 
 import { rejectUnderscoreId } from './utils/rejectUnderscoreId';
-import { PUBLIC_DIR } from './utils/mediaFiles';
+import path from 'path';
+import { PUBLIC_DIR } from './utils/publicDir';
+import { LOCAL_PUBLIC_MEDIA_DIR, MEDIA_CACHE_CONTROL } from './utils/mediaStorage';
 import { queryParser, sanitizeRequest } from './utils/requestSanitizer';
 import { Request, Response, NextFunction } from 'express';
 
@@ -17,6 +19,7 @@ const systemRouter = require('./routes/systemRoutes');
 const userRouter = require('./routes/userRoutes');
 const imageRouter = require('./routes/imageRoutes');
 const pdfRouter = require('./routes/pdfRoutes');
+const mediaRouter = require('./routes/mediaRoutes');
 
 const app = express();
 
@@ -73,8 +76,12 @@ app.use(rejectUnderscoreId);
 // Uploads are written under PUBLIC_DIR, so it is served from the same place.
 // Files are served as their extension's type, never sniffed into another
 // (an upload read as HTML would run as a page on this origin)
+// Media library files never change under their key, so they're cached long.
 const publicFiles = express.static(PUBLIC_DIR, {
-  setHeaders: (res: Response) => res.setHeader('X-Content-Type-Options', 'nosniff')
+  setHeaders: (res: Response, filePath: string) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.startsWith(LOCAL_PUBLIC_MEDIA_DIR + path.sep)) res.setHeader('Cache-Control', MEDIA_CACHE_CONTROL);
+  }
 });
 app.use('/public', publicFiles);
 
@@ -92,6 +99,7 @@ app.use('/api/v1/systems', systemRouter);
 app.use('/api/v1/users', userRouter);
 app.use('/api/v1/images', imageRouter);
 app.use('/api/v1/pdfs', pdfRouter);
+app.use('/api/v1/media', mediaRouter);
 
 // Anything no route answered (Express 5 names wildcards; this matches "/" too)
 app.all('/{*path}', (req: Request, res: Response, next: NextFunction) => {

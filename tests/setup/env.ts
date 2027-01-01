@@ -12,3 +12,9 @@ process.env.JWT_EXPIRES_IN = '1h';
 process.env.JWT_COOKIE_EXPIRES_IN = '1';
 process.env.CLIENT_URL = 'http://client.test';
 process.env.EMAIL_FROM = 'Mod20 Tests <tests@example.com>';
+
+// Media files always go to the test file's own folders (tests/setup/tempWorkingDir.ts), never to R2
+process.env.MEDIA_STORAGE = 'local';
+for (const name of ['MEDIA_PUBLIC_URL', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_PUBLIC_BUCKET', 'R2_PRIVATE_BUCKET']) {
+  delete process.env[name];
+}

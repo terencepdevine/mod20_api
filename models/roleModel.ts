@@ -5,6 +5,7 @@ import { startingEquipmentItemPath, startingEquipmentSchema } from './schemas/st
 import { castingPopulates, castingSchema } from './schemas/castingSchema';
 import { DEFAULT_HIT_DIE, DEFAULT_SUBROLE_LEVEL, MAX_PRIMARY_ABILITIES, PRIMARY_ABILITY_MODES } from '../utils/roleInput';
 import { MAX_ROLE_COLUMNS, ROLE_COLUMN_FORMATS, ROLE_COLUMN_NAME_MAX_LENGTH } from '../utils/roleColumns';
+import { characterSheetSchema } from './schemas/characterSheetSchema';
 const setSlug = require('../utils/setSlug');
 
 // Stored shape: shared scalar fields plus ObjectId references.
@@ -184,23 +185,7 @@ const roleSchema = new Schema<RoleDocument>(
     casting: { type: [castingSchema], default: [] },
     backgroundImageId: String,
     characterSheets: {
-      type: [
-        {
-          name: {
-            type: String,
-            required: true
-          },
-          fileId: {
-            type: String,
-            required: true
-          },
-          orderby: {
-            type: Number,
-            required: true,
-            default: 0
-          }
-        }
-      ],
+      type: [characterSheetSchema],
       default: []
     }
   },

@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
-import sharp, { type Metadata } from 'sharp';
+import sharp from 'sharp';
 
 const Image = require('../models/imageModel');
 const System = require('../models/systemModel');
@@ -17,45 +17,13 @@ import {
 import { findMediaUsers, IMAGE_REFERENCES } from '../utils/mediaRefs';
 import { isHexId } from '../utils/objectId';
 import { singleFileUpload } from '../utils/fileUpload';
+import { IMAGE_FORMATS, IMAGE_MAX_BYTES, inspectImage } from '../utils/uploadChecks';
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, queryText, sendListResult } from '../utils/listQuery';
 
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
 }
-
-// The formats accepted, by what sharp detects: the file's extension and
-// mimetype come from here, never from the name or type the browser sent.
-// SVG is refused: it can carry scripts.
-const IMAGE_FORMATS: Record<string, { ext: string; mimetype: string }> = {
-  jpeg: { ext: 'jpg', mimetype: 'image/jpeg' },
-  png: { ext: 'png', mimetype: 'image/png' },
-  webp: { ext: 'webp', mimetype: 'image/webp' },
-  gif: { ext: 'gif', mimetype: 'image/gif' },
-  avif: { ext: 'avif', mimetype: 'image/avif' }
-};
-
-const NOT_AN_IMAGE = 'Not an accepted image: upload a JPEG, PNG, WebP, GIF or AVIF file';
-
-/**
- * Reads an upload with sharp: its format (refusing anything not in
- * IMAGE_FORMATS, or that sharp can't read) and its size as displayed, after
- * EXIF rotation
- */
-const inspectImage = async (buffer: Buffer) => {
-  let metadata: Metadata;
-  try {
-    metadata = await sharp(buffer).metadata();
-  } catch {
-    throw new AppError(NOT_AN_IMAGE, 400);
-  }
-  // sharp reports AVIF as HEIF with AV1 compression; other HEIF (HEIC) isn't accepted
-  const format = metadata.format === 'heif' && metadata.compression === 'av1' ? 'avif' : metadata.format;
-  const accepted = IMAGE_FORMATS[format];
-  const { width, height } = metadata.autoOrient ?? {};
-  if (!accepted || !width || !height) throw new AppError(NOT_AN_IMAGE, 400);
-  return { ...accepted, width, height };
-};
 
 /** Parses tags sent as a JSON array or comma-separated text */
 const parseTags = (tags: unknown): string[] => {
@@ -68,8 +36,6 @@ const parseTags = (tags: unknown): string[] => {
     return tags.split(',').map((tag) => tag.trim()).filter(Boolean);
   }
 };
-
-const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 // Uploads stay in memory until every check passes
 exports.uploadImageFile = singleFileUpload('image', IMAGE_MAX_BYTES);

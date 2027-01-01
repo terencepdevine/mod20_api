@@ -10,6 +10,7 @@ import { PDF_LIBRARY_DIR, removePdfFile, uploadBaseName } from '../utils/mediaFi
 import { findMediaUsers, PDF_REFERENCES } from '../utils/mediaRefs';
 import { isHexId } from '../utils/objectId';
 import { singleFileUpload } from '../utils/fileUpload';
+import { looksLikePdf, PDF_MAX_BYTES } from '../utils/uploadChecks';
 import { sendItem, sendDeleted } from '../utils/respond';
 import { findList, ListOptions, parseListQuery, sendListResult } from '../utils/listQuery';
 
@@ -22,11 +23,6 @@ const PDF_LIST: ListOptions = {
 interface RequestWithFile extends Request {
   file?: Express.Multer.File;
 }
-
-// Every PDF starts with this, whatever its name or the type the browser sent
-const PDF_SIGNATURE = Buffer.from('%PDF-');
-
-const PDF_MAX_BYTES = 50 * 1024 * 1024;
 
 // Uploads stay in memory until every check passes
 exports.uploadPdfMiddleware = singleFileUpload('pdf', PDF_MAX_BYTES);
@@ -45,7 +41,7 @@ exports.uploadPdf = catchAsync(
       return next(new AppError('No System found with that ID', 404));
     }
     const { buffer, originalname } = req.file;
-    if (!buffer.subarray(0, PDF_SIGNATURE.length).equals(PDF_SIGNATURE)) {
+    if (!looksLikePdf(buffer)) {
       return next(new AppError('Not a PDF! Please upload only PDF files.', 400));
     }
 

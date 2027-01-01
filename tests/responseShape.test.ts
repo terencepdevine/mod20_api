@@ -96,6 +96,8 @@ beforeAll(async () => {
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer();
   ids.image = (await sendFile('/images', admin, { field: 'image', content: png, filename: 'a.png', contentType: 'image/png' }, { system: system.id })).body.data.id;
   await sendFile('/pdfs/upload', admin, { field: 'pdf', content: Buffer.from('%PDF-1.4\n%%EOF'), filename: 's.pdf' }, { system: system.id });
+  ids.media = (await sendFile('/media', admin, { field: 'file', content: png, filename: 'm.png' }, { system: system.id })).body.data.id;
+  await send('patch', `/media/${ids.media}`, admin, { tags: ['Maps'] });
 });
 
 // Every GET route, as [path, 'item' | 'list']
@@ -144,6 +146,9 @@ const getRoutes = (): Array<[string, 'item' | 'list']> => {
     ['/images', 'list'],
     [`/images/${ids.image}`, 'item'],
     [`/pdfs/system/${system.id}`, 'list'],
+    [`/media?systemId=${system.id}`, 'list'],
+    [`/media/tags?systemId=${system.id}`, 'list'],
+    [`/media/${ids.media}`, 'item'],
     ['/users/me', 'item'],
     ['/users', 'list'],
     [`/users/${admin.id}`, 'item']

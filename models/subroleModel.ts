@@ -3,6 +3,7 @@ import { ProficiencyGrant, SubroleFields } from '@mod20/types';
 import { addProficiencyGrants } from './schemas/proficiencyGrantSchema';
 import { castingPopulates, castingSchema } from './schemas/castingSchema';
 import { MAX_GALLERY_IMAGES } from '../utils/mediaInput';
+import { characterSheetSchema } from './schemas/characterSheetSchema';
 
 const setSlug = require('../utils/setSlug');
 
@@ -63,13 +64,7 @@ const subroleSchema = new Schema<SubroleDocument>(
     },
     backgroundImageId: String,
     characterSheets: {
-      type: [
-        {
-          name: { type: String, required: true },
-          fileId: { type: String, required: true },
-          orderby: { type: Number, required: true, default: 0 }
-        }
-      ],
+      type: [characterSheetSchema],
       default: []
     }
   },

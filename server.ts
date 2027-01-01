@@ -9,6 +9,7 @@ process.on('uncaughtException', err => {
 dotenv.config({ path: './config.env', quiet: true });
 
 import app from './app';
+import { mediaStorageProblems } from './utils/mediaStorage';
 
 // Settings the API can't run without. Only their names are printed, never values.
 const missing = [
@@ -18,6 +19,12 @@ const missing = [
 ].filter(Boolean);
 if (missing.length) {
   console.error(`Can't start: ${missing.join(', ')} not set. Add them to config.env (see config.env.example).`);
+  process.exit(1);
+}
+// Media storage: an unknown MEDIA_STORAGE, or R2 without every setting it needs
+const storageProblems = mediaStorageProblems();
+if (storageProblems.length) {
+  console.error(`Can't start: ${storageProblems.join('; ')}. Add them to config.env (see config.env.example).`);
   process.exit(1);
 }
 // Password reset emails need these; everything else works without them
