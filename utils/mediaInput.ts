@@ -33,8 +33,9 @@ export const parseOrderedImages = (raw: unknown): OrderedImage[] => {
 
 /**
  * Validates an entity's downloadable character sheets: each has a name, a
- * position and one PDF, either a media library PDF (mediaId) or an old PDF
- * library file (fileId, its file name). Returns them sorted by position,
+ * position and one PDF: a media library PDF (mediaId), or an old PDF library
+ * file (fileId, its file name). With both, only the mediaId is kept.
+ * Returns them sorted by position,
  * without any other keys.
  */
 export const parseCharacterSheets = (raw: unknown): DownloadableFileType[] => {
@@ -44,8 +45,9 @@ export const parseCharacterSheets = (raw: unknown): DownloadableFileType[] => {
       sheet &&
       typeof sheet.name === 'string' &&
       typeof sheet.orderby === 'number' &&
-      // Exactly one of the two
-      (typeof sheet.fileId === 'string') !== (typeof sheet.mediaId === 'string')
+      // At least one; the media library PDF wins when both are sent (moved
+      // sheets keep their old fileId beside their mediaId)
+      (typeof sheet.mediaId === 'string' || typeof sheet.fileId === 'string')
   );
   if (!sheets || !valid) {
     throw new AppError(

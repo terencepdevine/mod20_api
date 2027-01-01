@@ -12,5 +12,6 @@ export const characterSheetSchema = new Schema({
 });
 
 characterSheetSchema.pre('validate', function () {
-  if (!this.fileId === !this.mediaId) this.invalidate('mediaId', 'A character sheet needs a mediaId or a fileId, not both');
+  // Sheets moved into the media library keep their old fileId beside their mediaId
+  if (!this.fileId && !this.mediaId) this.invalidate('mediaId', 'A character sheet needs a mediaId or a fileId');
 });

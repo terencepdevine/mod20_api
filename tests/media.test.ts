@@ -376,9 +376,29 @@ describe('entries', () => {
     expect((await role({ backgroundImageId: pdf.id })).body.message).toMatch(/is a PDF/);
     expect((await role({ characterSheets: [{ name: 'S', mediaId: image.id, orderby: 0 }] })).body.message).toMatch(/is an image/);
     expect((await role({ characterSheets: [{ name: 'S', mediaId: bImage.id, orderby: 0 }] })).status).toBe(400);
-    // One PDF per sheet: mediaId or fileId, not both or neither
-    expect((await role({ characterSheets: [{ name: 'S', mediaId: pdf.id, fileId: 'x.pdf', orderby: 0 }] })).status).toBe(400);
+    // A sheet needs a PDF
     expect((await role({ characterSheets: [{ name: 'S', orderby: 0 }] })).status).toBe(400);
+  });
+
+  it('keep only the mediaId of a sheet sent with both, as moved sheets are', async () => {
+    const res = await send('post', `/systems/${a.slug}/roles`, admin, {
+      name: 'Warlock',
+      hitDie: 8,
+      characterSheets: [{ name: 'Moved', mediaId: pdf.id, fileId: 'old-name.pdf', orderby: 0 }]
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.characterSheets[0]).toMatchObject({ name: 'Moved', mediaId: pdf.id });
+    expect(res.body.data.characterSheets[0].fileId).toBeUndefined();
+    await send('delete', `/systems/${a.slug}/roles/warlock`, admin);
+  });
+
+  it('save a record whose stored sheets have both ids', async () => {
+    const mongoose = require('mongoose');
+    await send('post', `/systems/${a.slug}/roles`, admin, { name: 'Druid', hitDie: 8, characterSheets: [{ name: 'S', mediaId: pdf.id, orderby: 0 }] });
+    // As moveMediaLibrary leaves them: the old fileId beside the new mediaId
+    await mongoose.connection.collection('roles').updateOne({ slug: 'druid' }, { $set: { 'characterSheets.0.fileId': 'old-name.pdf' } });
+    expect((await send('patch', `/systems/${a.slug}/roles/druid`, admin, { name: 'Druid' })).status).toBe(200);
+    await send('delete', `/systems/${a.slug}/roles/druid`, admin);
   });
 
   it('still accept old library PDFs by file name', async () => {
