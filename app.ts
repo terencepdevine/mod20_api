@@ -4,6 +4,7 @@ import { rejectUnderscoreId } from './utils/rejectUnderscoreId';
 import path from 'path';
 import { PUBLIC_DIR } from './utils/publicDir';
 import { LOCAL_PUBLIC_MEDIA_DIR, MEDIA_CACHE_CONTROL } from './utils/mediaStorage';
+import { withMediaDetails } from './utils/mediaDetails';
 import { queryParser, sanitizeRequest } from './utils/requestSanitizer';
 import { Request, Response, NextFunction } from 'express';
 
@@ -95,7 +96,8 @@ app.use(sanitizeRequest);
 app.use(publicFiles);
 
 // Routes
-app.use('/api/v1/systems', systemRouter);
+// Entry responses carry the images and PDFs their ids point at (utils/mediaDetails.ts)
+app.use('/api/v1/systems', withMediaDetails, systemRouter);
 app.use('/api/v1/users', userRouter);
 app.use('/api/v1/images', imageRouter);
 app.use('/api/v1/pdfs', pdfRouter);
