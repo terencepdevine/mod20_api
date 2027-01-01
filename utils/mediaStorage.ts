@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs';
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { PUBLIC_DIR } from './publicDir';
 
 /**
@@ -92,21 +92,34 @@ export const R2_SETTINGS = [
   'R2_PRIVATE_BUCKET'
 ] as const;
 
-type R2Config = Record<(typeof R2_SETTINGS)[number], string>;
+export type R2Config = Record<(typeof R2_SETTINGS)[number], string>;
 
 /** What the R2 version sends commands through: an S3Client, or a fake in tests */
 export interface S3Sender {
-  send(command: PutObjectCommand | DeleteObjectCommand): Promise<unknown>;
+  send(command: PutObjectCommand | DeleteObjectCommand | HeadObjectCommand): Promise<unknown>;
 }
 
+/** A client for R2's S3 API */
+export const createR2Client = (config: R2Config): S3Sender =>
+  new S3Client({
+    region: 'auto',
+    endpoint: config.R2_ENDPOINT,
+    credentials: { accessKeyId: config.R2_ACCESS_KEY_ID, secretAccessKey: config.R2_SECRET_ACCESS_KEY }
+  });
+
+/**
+ * The R2 settings on their own, whatever MEDIA_STORAGE says (the go-live
+ * scripts use R2 before the app switches to it), or the names of the
+ * missing ones
+ */
+export const r2Settings = (env: Record<string, string | undefined> = process.env): { config?: R2Config; missing: string[] } => {
+  const missing = R2_SETTINGS.filter((name) => !env[name]);
+  if (missing.length) return { missing };
+  return { config: Object.fromEntries(R2_SETTINGS.map((name) => [name, env[name] as string])) as R2Config, missing };
+};
+
 export const createR2Storage = (config: R2Config, client?: S3Sender): MediaStorage => {
-  const s3: S3Sender =
-    client ??
-    new S3Client({
-      region: 'auto',
-      endpoint: config.R2_ENDPOINT,
-      credentials: { accessKeyId: config.R2_ACCESS_KEY_ID, secretAccessKey: config.R2_SECRET_ACCESS_KEY }
-    });
+  const s3: S3Sender = client ?? createR2Client(config);
   const bucket = (visibility: MediaVisibility) =>
     visibility === 'public' ? config.R2_PUBLIC_BUCKET : config.R2_PRIVATE_BUCKET;
   return {
@@ -154,7 +167,7 @@ export const createMediaStorage = (env: Env = process.env): MediaStorage => {
   const problems = mediaStorageProblems(env);
   if (problems.length) throw new Error(problems.join('; '));
   if ((env.MEDIA_STORAGE || 'local') === 'local') return createLocalStorage(undefined, undefined, env.MEDIA_PUBLIC_URL || '/public/media');
-  return createR2Storage(Object.fromEntries(R2_SETTINGS.map((name) => [name, env[name] as string])) as R2Config);
+  return createR2Storage(r2Settings(env).config as R2Config);
 };
 
 let storage: MediaStorage | undefined;
