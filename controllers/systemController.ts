@@ -301,7 +301,11 @@ exports.deleteSystem = catchAsync(async (req: Request, res: Response, next: Next
 // =============================================================================
 
 exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-  const system = await System.findOne({ slug: req.params.systemSlug }, 'name slug labels', { skipPopulation: true });
+  const system = await System.findOne(
+    { slug: req.params.systemSlug },
+    'name slug labels backgroundImageId introduction.thumbnailImageId',
+    { skipPopulation: true }
+  );
 
   if (!system) {
     return next(new AppError('No System found with that Slug', 404));
@@ -404,10 +408,13 @@ exports.getSystemNavigation = catchAsync(async (req: Request, res: Response, nex
     }))
   ];
 
+  // With the images the page header shows (their details are added on the way out)
   sendItem(res, {
     system: system.name,
     systemSlug: system.slug,
     systemId: system.id,
+    ...(system.backgroundImageId && { backgroundImageId: system.backgroundImageId }),
+    ...(system.introduction?.thumbnailImageId && { thumbnailImageId: system.introduction.thumbnailImageId }),
     navigation
   });
 });

@@ -80,6 +80,15 @@ npm run migrate:mark -- <name> <name> --apply     # just these
 
 A name is a script's name (`convertArmor`) or its id (`2026-12-25-convertArmor`). A failing migration stops the run, and it and the ones after it stay unrecorded.
 
+**Moving uploads into the media library** (`moveMediaLibrary`): this one may need running more than once, because uploads to the old `/images` and `/pdfs` routes keep working until they're removed. The runner records it as done after its first run, so run it again directly, where the old uploads are (it reads them from `PUBLIC_DIR`) and after `npm run build`:
+
+```bash
+node scripts/moveMediaLibrary.js           # what it would move and link
+node scripts/moveMediaLibrary.js --apply   # move what's new, link new character sheets
+```
+
+It skips everything already moved, so running it again only picks up what's new. Each old image and PDF becomes a media record with the same id, so entries keep their images, and each character sheet's `fileId` gets its PDF's `mediaId`. The title comes from the original file name, and tags and upload dates are kept. Alt text someone wrote is kept; the old automatic text is dropped, as are descriptions. Missing or unreadable files are listed by name and skipped. It never changes or deletes the old records or files.
+
 To add a migration, write the script in `scripts/` like the others (`connectDB()`, a dry run unless `--apply`, `process.exitCode = 1` on failure), add it at the end of `MIGRATIONS` in `scripts/migrate.js` with today's date, and test it in `tests/regressions/scripts.test.ts`.
 
 ## Routes
@@ -141,6 +150,8 @@ Animated GIFs stay animated in `thumbnail` and `large`; `hero` uses the first fr
 **Lists**: `GET /media?systemId=` takes `?type=` (`image` or `pdf`), `?tags=` (comma-separated, any of them), `?search=` (title, file name, alt text, tags and credit name), `?sort=` (`uploadedAt`, the default newest first, or `title`), `?limit=` and `?page=`.
 
 **Use**: an entry's image fields take an image id from the old library or the media library, and character sheets a media library PDF (`mediaId`) or an old library PDF (`fileId`, its file name), always from the entry's own system. Image fields refuse PDFs, and character sheets refuse images. `GET /media/:id` adds `usedIn`: each entry using the file (`type`, `id`, `name`, `slug`, the `field`, and a subrole's `roleSlug`). `DELETE /media/:id` is refused while anything uses the file, and the message names the entries; otherwise the record goes, then its files.
+
+**In entry responses**: every response under `/systems` carries the media its ids point at, beside them (`MediaImage` and `MediaFile` in `@mod20/types`): `image` beside each `imageId` (gallery entries and list summaries), `backgroundImage` beside `backgroundImageId`, `thumbnailImage` and `featuredImage` in a system's introduction, and `file` on each character sheet with a `mediaId`. A subrace's `parentRace` carries its images too, and a system's navigation its background and thumbnail images for the page header. A response's media is loaded in one query (`utils/mediaDetails.ts`); a detail whose media record is missing is left out, and the response is still sent. Saves ignore these details, so a client can send a record back as it got it.
 
 **Storage** (`utils/mediaStorage.ts`): `put`, `remove` and `publicUrl`, by storage key. Records keep keys, never addresses, so files can move without changing them. A key holds the system and media ids (`systems/<system>/media/<media>/large.webp`), and a PDF's ends in a readable file name. A key's file never changes, so files are sent with a year-long cache time and their content type.
 

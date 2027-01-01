@@ -460,7 +460,8 @@ raceSchema.pre(/^find/, function (this: any) {
       select: 'name description',
       options: { skipPopulation: true }
     })
-    .populate({ path: 'parentRace', select: 'name slug', options: summaryOptions })
+    // With its images: the client shows them when a subrace has none
+    .populate({ path: 'parentRace', select: 'name slug images backgroundImageId', options: summaryOptions })
     // parentRace is selected so the virtual can match subraces to this race
     .populate({ path: 'subraces', select: 'name slug parentRace', options: summaryOptions });
 });
