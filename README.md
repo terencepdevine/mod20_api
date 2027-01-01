@@ -59,6 +59,8 @@ npm test             # build, then the tests (in-memory MongoDB; never config.en
 npm run test:watch   # the tests, again on each change
 npm run typecheck    # type check the app and the tests
 npm run migrate      # list the data migrations not run yet
+node scripts/checkMediaStorage.js   # check the R2 buckets work (see Going live)
+node scripts/copyMediaToR2.js       # copy local media files to R2; --apply to copy (see Going live)
 ```
 
 ### Migrations
@@ -135,7 +137,7 @@ Deleting a system deletes everything in it, its media files included. Deleting a
 
 Each system has a media library of images and PDFs (`/media`, admins only; `MediaType` in `@mod20/types`). It replaces the `/images` and `/pdfs` routes, which keep working until a later change removes them.
 
-**Uploads**: `POST /media` takes one file, as `file`, and its `system`; the client sends one request per file. What a file is comes from its content, never its name or type. Images are JPEG, PNG, WebP, GIF or AVIF up to 10 MB; PDFs are up to 50 MB and must start like a PDF. An image is turned upright, stripped of its metadata and saved as three WebP sizes:
+**Uploads**: `POST /media` takes one file, as `file`, and its `system`; the client sends one request per file. What a file is comes from its content, never its name or type. Images are JPEG, PNG, WebP, GIF or AVIF up to 10 MB; PDFs are up to 50 MB and must start like a PDF. An image can have at most 50 megapixels (all frames together), because it's decoded in full, and images are processed on one thread (`sharp.concurrency(1)`): both keep memory down (see Going live). An image is turned upright, stripped of its metadata and saved as three WebP sizes:
 
 | Size | |
 | --- | --- |
@@ -159,6 +161,47 @@ Animated GIFs stay animated in `thumbnail` and `large`; `hero` uses the first fr
 - `r2`: the two buckets, through R2's S3 API (`@aws-sdk/client-s3`)
 
 Tests always use `local` and never make network calls; the R2 version is tested with a fake client.
+
+## Going live
+
+The live site keeps media on Cloudflare R2: public files in `mod20-media`, served at `https://media.mod20.games`, and image originals in `mod20-originals`, which is never served. The API can run anywhere Node runs; these notes assume Render (Starter, 512 MB), with the API at `api.mod20.games` through Cloudflare's proxy.
+
+### Settings
+
+Set these in the host's settings (or `config.env`); never commit or share the keys. The keys come from an R2 API token (Cloudflare dashboard, R2, Manage API tokens) with Object Read & Write on the two buckets only.
+
+| Setting | Value |
+| --- | --- |
+| `MEDIA_STORAGE` | `r2`, at the switch (step 5 below); until then leave it unset |
+| `MEDIA_PUBLIC_URL` | `https://media.mod20.games` |
+| `R2_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` (the S3 API address on the bucket's settings page) |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The token's keys |
+| `R2_PUBLIC_BUCKET`, `R2_PRIVATE_BUCKET` | `mod20-media`, `mod20-originals` |
+
+The rest of Config applies too; on the live site `NODE_ENV=production`, `CORS_ORIGIN` is the live client's address, and `CLIENT_URL` the same for reset emails.
+
+### Limits of the host and proxy
+
+- **Upload size**: the API takes files up to 50 MB. Cloudflare's proxy takes up to 100 MB on the Free and Pro plans ([Cloudflare: upload limits](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/#upload-limits)). Render documents no body size limit.
+- **Time**: Node ends a request the server hasn't fully received within 5 minutes (its `requestTimeout`), so a 50 MB upload needs at least about 1.5 Mbit/s of upload speed. Cloudflare waits 125 seconds for the API to answer, on any plan below Enterprise ([Cloudflare: connection limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)); an upload is processed in a few seconds once received. Render allows responses up to 100 minutes ([Render: timeouts](https://render.com/articles/why-does-my-render-app-time-out-after-30-seconds)). If large uploads from slow connections fail with a 524 from Cloudflare, make the `api` DNS record DNS-only (grey cloud) so uploads go straight to Render; if they fail after 5 minutes, raise `server.requestTimeout` in `server.ts`.
+- **Memory**: uploads are held in memory until checked. Measured with the upload code (RSS, the app itself about 120 MB): three 50 MB PDFs at once about 370 MB, three 49-megapixel images at once about 275 MB, one such image beside two 50 MB PDFs about 340 MB. That fits 512 MB. It depends on images being processed on one thread and the 50-megapixel limit: with the defaults, three such images peaked at 537 MB, and one small file of a 256-megapixel image at over 1 GB.
+
+**Before deploying**: the API's build reads `@mod20/types` from the folder beside it (`../mod20_types`). A host that checks out only this repository can't build it; publish `@mod20/types` as a package (npm or GitHub Packages) and depend on it by version, or have the build command check out `mod20_types` beside it.
+
+### Steps
+
+Run the scripts on the machine that has the current local files (`public/media` and `private/media`), with `config.env` pointing at the live database and the R2 settings, after `npm run build`:
+
+1. **Back up** the database (an Atlas snapshot, or `mongodump --uri <DATABASE>`) and the `public/` and `private/` folders.
+2. **Migrations**: `npm run migrate` lists what hasn't run; `npm run migrate -- --apply` runs it.
+3. **Check storage**: add the R2 settings, without `MEDIA_STORAGE`, and run `node scripts/checkMediaStorage.js`. It writes a test file to each bucket, reads the public one at `MEDIA_PUBLIC_URL`, checks the private one can't be read without a key, removes both, and ends with "R2 is ready" (or exits with 1, naming the failed step).
+4. **Copy files**: `node scripts/copyMediaToR2.js` lists what it would copy; `node scripts/copyMediaToR2.js --apply` copies every media file to its bucket under the same key, content type and cache time. Files already there at the same size are skipped, so run it again until it reports 0 to copy and 0 missing. It never deletes local files.
+5. **Switch**: set `MEDIA_STORAGE=r2` on the host and restart. The server refuses to start if an R2 setting is missing, and names it. Then run `node scripts/copyMediaToR2.js --apply` once more, for anything uploaded between step 4 and the switch.
+6. **Check pages**: public pages load images from `media.mod20.games` (the browser's network panel), PDFs download, and an upload in the admin appears on its public page.
+
+### Switching back
+
+Set `MEDIA_STORAGE=local` (or remove it) and restart: records keep keys, not addresses, so they point at the local files again. Files uploaded while on R2 are only in the buckets; copy them down first with any S3 tool pointed at `R2_ENDPOINT` (for example `aws s3 sync s3://mod20-media public/media --endpoint-url <R2_ENDPOINT>`, and `mod20-originals` to `private/media`). Nothing is deleted from either place by switching.
 
 ## Response Shape
 

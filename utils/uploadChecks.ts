@@ -2,6 +2,12 @@ import sharp, { type Metadata } from 'sharp';
 
 const AppError = require('./appError');
 
+// One image-processing thread. libvips otherwise starts one per CPU core it
+// sees (a container often sees every core of its host), each with its own
+// buffers: measured, three 49-megapixel images at once peaked at 537 MB with
+// the default threads and 275 MB with one, at the same speed.
+sharp.concurrency(1);
+
 /**
  * What an upload really is, from its content, never from the name or type
  * the browser sent. Shared by the media library and the old /images and
@@ -22,6 +28,12 @@ export const IMAGE_FORMATS: Record<string, { ext: string; mimetype: string }> = 
 };
 
 export const NOT_AN_IMAGE = 'Not an accepted image: upload a JPEG, PNG, WebP, GIF or AVIF file';
+
+// The most pixels an image may have, all frames together. It's decoded in
+// full to make its sizes, at 3 to 4 bytes a pixel, so a small file of a huge
+// image could otherwise fill the server's memory. 50 megapixels takes every
+// phone and most camera photos (8640 x 5760).
+export const IMAGE_MAX_PIXELS = 50_000_000;
 
 export interface DetectedImage {
   ext: string;
@@ -49,7 +61,13 @@ export const inspectImage = async (buffer: Buffer): Promise<DetectedImage> => {
   const accepted = IMAGE_FORMATS[format];
   const { width, height } = metadata.autoOrient ?? {};
   if (!accepted || !width || !height) throw new AppError(NOT_AN_IMAGE, 400);
-  return { ...accepted, width, height, animated: (metadata.pages ?? 1) > 1 };
+  const pages = metadata.pages ?? 1;
+  const pixels = width * height * pages;
+  if (pixels > IMAGE_MAX_PIXELS) {
+    const megapixels = (count: number) => `${Math.round(count / 100_000) / 10} megapixels`;
+    throw new AppError(`The image is too large: ${megapixels(pixels)}${pages > 1 ? ` in ${pages} frames` : ''}, and images can have at most ${megapixels(IMAGE_MAX_PIXELS)}`, 400, 'file');
+  }
+  return { ...accepted, width, height, animated: pages > 1 };
 };
 
 // Every PDF starts with this

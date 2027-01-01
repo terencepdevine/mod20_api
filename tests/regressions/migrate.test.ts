@@ -38,8 +38,9 @@ it('lists every migration script, in date order, until they have run', () => {
   const { status, output } = migrate();
   expect(status).toBe(0);
   const listed = pending(output);
-  // Every script but the runner and its connection is a migration
-  const scripts = fs.readdirSync(SCRIPTS_DIR).filter((file) => !['connectDB.js', 'migrate.js'].includes(file));
+  // Every script but the runner, its connection and the go-live tools (run by hand) is a migration
+  const notMigrations = ['connectDB.js', 'migrate.js', 'checkMediaStorage.js', 'copyMediaToR2.js'];
+  const scripts = fs.readdirSync(SCRIPTS_DIR).filter((file) => !notMigrations.includes(file));
   expect(listed.map((id) => `${id.slice(11)}.js`).sort()).toEqual(scripts.sort());
   expect(listed.map((id) => id.slice(0, 10))).toEqual(listed.map((id) => id.slice(0, 10)).sort());
 });

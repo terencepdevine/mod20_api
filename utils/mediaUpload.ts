@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { formatBytes } from './fileUpload';
-import { IMAGE_MAX_BYTES, inspectImage, looksLikePdf } from './uploadChecks';
+import { IMAGE_MAX_BYTES, inspectImage, looksLikePdf, NOT_AN_IMAGE } from './uploadChecks';
 import { mediaStorage, removeStoredFiles, StoredFile } from './mediaStorage';
 import { IMAGE_SIZES } from './mediaRules';
 import { imageKeys, pdfKey, renderImageSize, titleFromName } from './mediaLibrary';
@@ -62,8 +62,10 @@ export const storeMediaUpload = async (upload: MediaUpload) => {
     let image;
     try {
       image = await inspectImage(buffer);
-    } catch {
-      throw new AppError(NOT_ACCEPTED, 400, 'file');
+    } catch (error) {
+      // Not an image (nor a PDF, checked above); other refusals, such as too many pixels, keep their message
+      if ((error as Error).message === NOT_AN_IMAGE) throw new AppError(NOT_ACCEPTED, 400, 'file');
+      throw error;
     }
     if (buffer.length > IMAGE_MAX_BYTES) {
       throw new AppError(`The file is larger than the ${formatBytes(IMAGE_MAX_BYTES)} limit for images`, 413, 'file');

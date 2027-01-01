@@ -115,6 +115,24 @@ describe('uploads', () => {
     expect(res.body.message).toMatch(/10 MB/);
   });
 
+  it('refuse an image over 50 megapixels, however small its file, writing nothing', async () => {
+    // 7200 x 7200 of one color: a tiny PNG that would decode to about 155 MB
+    const huge = await sharp({ create: { width: 7200, height: 7200, channels: 3, background: 'navy' } }).png().toBuffer();
+    expect(huge.length).toBeLessThan(1024 * 1024);
+    const before = [filesUnder(publicDir()).length, await Media.countDocuments()];
+    const res = await upload(huge, 'huge.png');
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('The image is too large: 51.8 megapixels, and images can have at most 50 megapixels');
+    expect([filesUnder(publicDir()).length, await Media.countDocuments()]).toEqual(before);
+    // A 48-megapixel phone photo's size is fine
+    const phone = await sharp({ create: { width: 8000, height: 6000, channels: 3, background: 'navy' } }).jpeg().toBuffer();
+    expect((await upload(phone, 'phone48.jpg')).status).toBe(201);
+  });
+
+  it('process images on one thread, to keep memory use down', () => {
+    expect(sharp.concurrency()).toBe(1);
+  });
+
   it('refuse a PDF over 50 MB with a 413', async () => {
     const big = Buffer.concat([PDF, Buffer.alloc(50 * 1024 * 1024)]);
     const res = await upload(big, 'big.pdf');

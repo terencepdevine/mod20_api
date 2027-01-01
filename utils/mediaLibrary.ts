@@ -2,7 +2,7 @@ import path from 'path';
 import sharp from 'sharp';
 import { Types } from 'mongoose';
 import { MediaCredit } from '@mod20/types';
-import { DetectedImage } from './uploadChecks';
+import { DetectedImage, IMAGE_MAX_PIXELS } from './uploadChecks';
 import { asObject, isObject } from './parse';
 import { FieldErrors } from './fieldErrors';
 import { escapeRegex } from './listQuery';
@@ -56,10 +56,10 @@ export const pdfKey = (systemId: string, mediaId: string, originalName: string):
  */
 export const renderImageSize = (buffer: Buffer, image: DetectedImage, size: ImageSize): Promise<Buffer> => {
   if (size === 'hero') {
-    return sharp(buffer).autoOrient().resize(1920, 530, { fit: 'cover', position: 'centre' }).webp().toBuffer();
+    return sharp(buffer, { limitInputPixels: IMAGE_MAX_PIXELS }).autoOrient().resize(1920, 530, { fit: 'cover', position: 'centre' }).webp().toBuffer();
   }
   const box = size === 'thumbnail' ? 400 : 1600;
-  return sharp(buffer, { animated: image.animated })
+  return sharp(buffer, { animated: image.animated, limitInputPixels: IMAGE_MAX_PIXELS })
     .autoOrient()
     .resize(box, box, { fit: 'inside', withoutEnlargement: true })
     .webp()
